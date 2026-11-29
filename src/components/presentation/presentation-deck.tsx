@@ -1,0 +1,1566 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import PaperCurlCarousel, { type PaperCurlItem } from '@/components/ui/paper-curl-carousel';
+import { DEFAULT_DECK } from '@/components/presentation/default-deck';
+import SlideEditor from '@/components/presentation/slide-editor';
+import SlideOrder from '@/components/presentation/slide-order';
+import {
+  CARD_BASE_SIZE,
+  cardSide,
+  cloneSlideDraft,
+  type SlideDraft,
+} from '@/components/presentation/editor-capture';
+import { isWarmed, warmSlides } from '@/components/presentation/slide-preload';
+import {
+  createRoomCode,
+  isLocalHost,
+  remoteUrl,
+  startHost,
+  type HostHandle,
+  type RemoteCanvasPayload,
+  type RemoteCommand,
+  type RemoteNetwork,
+  type RemoteSnapshot,
+  type RemoteView,
+} from '@/components/presentation/slide-remote';
+import {
+  PRESENTER_CHANNEL,
+  formatClock,
+  type PresenterItem,
+  type PresenterMessage,
+} from '@/components/presentation/presenter-sync';
+import '@/components/presentation/presenter.css';
+
+const SlideCanvas = lazy(() => import('@/components/presentation/slide-canvas'));
+import type { SlideCanvasHandle } from '@/components/presentation/slide-canvas';
+
+export type PresentationDeckProps = {
+  items: PaperCurlItem[];
+  onClose: () => void;
+  
+  loading?: { done: number; total: number } | null;
+  
+  error?: string | null;
+  onRetry?: () => void;
+};
+
+const INTERVALS = [3000, 5000, 8000, 10000, 15000, 20000] as const;
+type Interval = (typeof INTERVALS)[number];
+
+const STORAGE = {
+  enabled: 'slides-autoplay-ms',
+  interval: 'slides-autoplay-interval',
+} as const;
+
+type Prefs = { auto: boolean; interval: Interval };
+
+
+let deckCache: PaperCurlItem[] = DEFAULT_DECK;
+
+function isInterval(value: number): value is Interval {
+  return (INTERVALS as readonly number[]).includes(value);
+}
+
+function loadPrefs(): Prefs {
+  let auto = false;
+  let interval: Interval = 5000;
+  try {
+    const rawInterval = Number(localStorage.getItem(STORAGE.interval));
+    if (isInterval(rawInterval)) interval = rawInterval;
+    const rawEnabled = Number(localStorage.getItem(STORAGE.enabled));
+    if (isInterval(rawEnabled) && rawEnabled > 0) {
+      auto = true;
+      interval = rawEnabled;
+    }
+  } catch {
+    
+  }
+  return { auto, interval };
+}
+
+
+
+const COUNTDOWN_OPTIONS = [0, 5, 10, 15] as const;
+type CountdownMinutes = (typeof COUNTDOWN_OPTIONS)[number];
+const COUNTDOWN_STORAGE = 'slides-countdown-min';
+const JUMP_MAX_DIGITS = 4;
+
+function isCountdown(value: number): value is CountdownMinutes {
+  return (COUNTDOWN_OPTIONS as readonly number[]).includes(value);
+}
+
+function loadCountdown(): CountdownMinutes {
+  try {
+    const stored = Number(localStorage.getItem(COUNTDOWN_STORAGE));
+    if (isCountdown(stored)) return stored;
+  } catch {
+    
+  }
+  return 0;
+}
+
+
+function initialIndexFromUrl(): number {
+  const fromHash = /(?:^|[#&])slide=(\d+)/.exec(window.location.hash);
+  const fromQuery = new URLSearchParams(window.location.search).get('slide');
+  const raw = fromHash ? fromHash[1] : fromQuery;
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed - 1 : 0;
+}
+
+const ICON_MONITOR = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="3" width="20" height="14" rx="2" />
+    <path d="M8 21h8M12 17v4" />
+  </svg>
+);
+
+const ICON_CLOCK = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </svg>
+);
+
+const ICON_EXPAND = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+    <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+    <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+    <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+  </svg>
+);
+const ICON_CLOSE = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M18 6 6 18" />
+    <path d="m6 6 12 12" />
+  </svg>
+);
+
+const ICON_UPLOAD = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+    <path d="M12 18v-6" />
+    <path d="m9 15 3-3 3 3" />
+  </svg>
+);
+
+const ICON_PLUS = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 5v14" />
+    <path d="M5 12h14" />
+  </svg>
+);
+
+const ICON_PENCIL = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </svg>
+);
+
+const ICON_LAYERS = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m12 2 9 5-9 5-9-5 9-5Z" />
+    <path d="m3 12 9 5 9-5" />
+    <path d="m3 17 9 5 9-5" />
+  </svg>
+);
+
+const ICON_SCRIPT = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+    <path d="M8 8h8M8 12h8M8 16h5" />
+  </svg>
+);
+
+const ICON_QR = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="3" width="7" height="7" rx="1" />
+    <rect x="14" y="3" width="7" height="7" rx="1" />
+    <rect x="3" y="14" width="7" height="7" rx="1" />
+    <path d="M14 14h3v3h-3zM20 14h1M14 20h1M18 18h3v3h-3z" />
+  </svg>
+);
+
+export default function PresentationDeck({
+  items,
+  onClose,
+  loading = null,
+  error = null,
+  onRetry,
+}: PresentationDeckProps) {
+  const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
+  const [index, setIndex] = useState(initialIndexFromUrl);
+  const [deck, setDeck] = useState<PaperCurlItem[]>(() => deckCache);
+  const [mediaReady, setMediaReady] = useState<boolean>(() => deckCache.every((item) => isWarmed(item.src)));
+  const [warming, setWarming] = useState<{ done: number; total: number } | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  const [editingDraft, setEditingDraft] = useState<SlideDraft | null>(null);
+  const [orderOpen, setOrderOpen] = useState(false);
+  const [playerOpen, setPlayerOpen] = useState(false);
+  const [canvasOpen, setCanvasOpen] = useState(false);
+  const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [remoteOpen, setRemoteOpen] = useState(false);
+  const [remoteCode, setRemoteCode] = useState('');
+  const [remoteQr, setRemoteQr] = useState('');
+  const [remotePeers, setRemotePeers] = useState(0);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteHint, setRemoteHint] = useState<string | null>(null);
+  const [remoteNet, setRemoteNet] = useState<RemoteNetwork>('local');
+  
+  const [overlayMode, setOverlayMode] = useState<'black' | 'white' | null>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const [jumpBuffer, setJumpBuffer] = useState('');
+  const [laserOn, setLaserOn] = useState(false);
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const seeded = useRef(deckCache.length > 0);
+  const remoteHost = useRef<HostHandle | null>(null);
+  const remoteCommand = useRef<(command: RemoteCommand) => void>(() => undefined);
+  const remoteCanvas = useRef<() => void>(() => undefined);
+  const canvasHandle = useRef<SlideCanvasHandle | null>(null);
+  const pendingView = useRef<RemoteView | null>(null);
+  const startedAt = useRef<number>(Date.now());
+  const presenterChannel = useRef<BroadcastChannel | null>(null);
+  const presenterData = useRef<{
+    items: PresenterItem[];
+    index: number;
+    total: number;
+    auto: boolean;
+    elapsedMs: number;
+  }>({ items: [], index: 0, total: 0, auto: false, elapsedMs: 0 });
+  const laserRef = useRef<HTMLDivElement | null>(null);
+
+  const total = deck.length;
+  const currentItem = deck[index];
+  const autoplay = prefs.auto && total > 1 ? prefs.interval : 0;
+  const ready = total > 0 && mediaReady;
+
+  const commitDeck = useCallback((next: PaperCurlItem[]): void => {
+    deckCache = next;
+    setDeck(next);
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const sources = deck.flatMap((item) => [
+      item.src,
+      ...(item.diagrams ?? []).map((diagram) => ('src' in diagram ? diagram.src : '')),
+    ]);
+    if (sources.every((src) => isWarmed(src))) {
+      setWarming(null);
+      setMediaReady(true);
+      return;
+    }
+    setMediaReady(false);
+    void warmSlides(sources, (done, count) => {
+      if (alive) setWarming({ done, total: count });
+    }).then(() => {
+      if (!alive) return;
+      setWarming(null);
+      setMediaReady(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [deck]);
+
+  
+  
+  useEffect(() => {
+    if (!seeded.current && items.length > 0) {
+      seeded.current = true;
+      commitDeck(items);
+    }
+  }, [items, commitDeck]);
+
+  
+  useEffect(() => {
+    setIndex((current) => Math.min(current, Math.max(0, total - 1)));
+  }, [total]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE.enabled, String(prefs.auto ? prefs.interval : 0));
+      localStorage.setItem(STORAGE.interval, String(prefs.interval));
+    } catch {
+      
+    }
+  }, [prefs]);
+
+  
+  
+  useEffect(() => {
+    const tick = (): void => setElapsedMs(Date.now() - startedAt.current);
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COUNTDOWN_STORAGE, String(countdownMin));
+    } catch {
+      
+    }
+  }, [countdownMin]);
+
+  
+  
+  useEffect(() => {
+    if (total <= 0) return;
+    const hash = `#slide=${index + 1}`;
+    if (window.location.hash === hash) return;
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${window.location.search}${hash}`,
+    );
+  }, [index, total]);
+
+  
+  
+  presenterData.current = {
+    items: deck.map((item) => ({ src: item.src, title: item.title, caption: item.caption })),
+    index,
+    total,
+    auto: prefs.auto,
+    elapsedMs,
+  };
+
+  
+  
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(PRESENTER_CHANNEL);
+    presenterChannel.current = channel;
+    channel.onmessage = (event: MessageEvent<PresenterMessage>) => {
+      const message = event.data;
+      if (!message || typeof message !== 'object') return;
+      if (message.t === 'hello') {
+        const data = presenterData.current;
+        channel.postMessage({
+          t: 'deck',
+          items: data.items,
+          index: data.index,
+          total: data.total,
+          auto: data.auto,
+          elapsedMs: data.elapsedMs,
+        } satisfies PresenterMessage);
+        return;
+      }
+      if (message.t === 'cmd') remoteCommand.current(message.d);
+    };
+    return () => {
+      channel.onmessage = null;
+      channel.close();
+      presenterChannel.current = null;
+    };
+  }, []);
+
+  
+  useEffect(() => {
+    presenterChannel.current?.postMessage({
+      t: 'index',
+      index,
+      total,
+      elapsedMs,
+    } satisfies PresenterMessage);
+  }, [index, total, elapsedMs]);
+
+  
+  
+  useEffect(() => {
+    const channel = presenterChannel.current;
+    if (!channel) return;
+    const data = presenterData.current;
+    channel.postMessage({
+      t: 'deck',
+      items: data.items,
+      index: data.index,
+      total: data.total,
+      auto: data.auto,
+      elapsedMs: data.elapsedMs,
+    } satisfies PresenterMessage);
+  }, [deck]);
+
+  useEffect(() => {
+    const onChange = (): void => {
+      setFullscreen(document.fullscreenElement === bodyRef.current);
+      setRemoteHint(null);
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    onChange();
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
+
+  
+  useEffect(() => {
+    setPlayerOpen(false);
+    setCanvasOpen(false);
+  }, [index]);
+
+  
+  useEffect(() => {
+    if (!laserOn) return;
+    const move = (event: PointerEvent): void => {
+      const dot = laserRef.current;
+      if (!dot) return;
+      dot.style.transform = `translate3d(${event.clientX}px, ${event.clientY}px, 0)`;
+    };
+    document.addEventListener('pointermove', move);
+    return () => document.removeEventListener('pointermove', move);
+  }, [laserOn]);
+
+  const enterFullscreen = useCallback(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+      return;
+    }
+    try {
+      void el.requestFullscreen().catch(() => undefined);
+    } catch {
+      
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+    }
+  }, []);
+
+  
+  const openPresenter = useCallback((): void => {
+    window.open(
+      `${window.location.pathname}?presenter=1`,
+      'slides-presenter',
+      'popup=yes,width=1180,height=800',
+    );
+  }, []);
+
+  const cycleCountdown = useCallback((): void => {
+    setCountdownMin((current) => {
+      const at = COUNTDOWN_OPTIONS.indexOf(current);
+      return COUNTDOWN_OPTIONS[(at + 1) % COUNTDOWN_OPTIONS.length];
+    });
+  }, []);
+
+  
+
+  const applyRemoteCommand = useCallback(
+    (command: RemoteCommand): void => {
+      switch (command) {
+        case 'next':
+          if (total > 1) setIndex((current) => (current + 1) % total);
+          return;
+        case 'prev':
+          if (total > 1) setIndex((current) => (current - 1 + total) % total);
+          return;
+        case 'first':
+          setIndex(0);
+          return;
+        case 'last':
+          if (total > 0) setIndex(total - 1);
+          return;
+        case 'auto-on':
+          setPrefs((current) => ({ ...current, auto: true }));
+          return;
+        case 'auto-off':
+          setPrefs((current) => ({ ...current, auto: false }));
+          return;
+        case 'video':
+          if (currentItem?.video) setPlayerOpen((open) => !open);
+          return;
+        case 'canvas-open':
+          if ((currentItem?.diagrams?.length ?? 0) > 0) setCanvasOpen(true);
+          return;
+        case 'canvas-close':
+          setCanvasOpen(false);
+          return;
+        case 'fullscreen':
+          if (document.fullscreenElement) {
+            exitFullscreen();
+            return;
+          }
+          enterFullscreen();
+          
+          
+          window.setTimeout(() => {
+            if (!document.fullscreenElement) setRemoteHint('Toque para entrar em tela cheia');
+          }, 300);
+          return;
+        case 'close':
+          onClose();
+          return;
+        default:
+          return;
+      }
+    },
+    [total, currentItem, enterFullscreen, exitFullscreen, onClose],
+  );
+
+  useEffect(() => {
+    remoteCommand.current = applyRemoteCommand;
+  }, [applyRemoteCommand]);
+
+  
+  const sendCanvasPayload = useCallback((): void => {
+    if (!currentItem?.diagrams?.length) return;
+    const payload: RemoteCanvasPayload = {
+      title: currentItem.title ?? null,
+      diagrams: currentItem.diagrams,
+    };
+    remoteHost.current?.sendCanvas(payload);
+  }, [currentItem]);
+
+  useEffect(() => {
+    remoteCanvas.current = sendCanvasPayload;
+  }, [sendCanvasPayload]);
+
+  
+  const applyRemoteView = useCallback((view: RemoteView): void => {
+    pendingView.current = view;
+    canvasHandle.current?.apply(view);
+  }, []);
+
+  const registerCanvasHandle = useCallback((handle: SlideCanvasHandle | null): void => {
+    canvasHandle.current = handle;
+    if (handle && pendingView.current) handle.apply(pendingView.current);
+  }, []);
+
+  const remoteView = useRef(applyRemoteView);
+  remoteView.current = applyRemoteView;
+
+  
+  useEffect(() => {
+    if (canvasOpen) sendCanvasPayload();
+    else pendingView.current = null;
+  }, [canvasOpen, sendCanvasPayload]);
+
+  useEffect(() => {
+    remoteHost.current?.update({
+      index,
+      total,
+      auto: prefs.auto,
+      video: !!currentItem?.video,
+      videoOpen: playerOpen,
+      canvas: (currentItem?.diagrams?.length ?? 0) > 0,
+      canvasOpen: canvasOpen && (currentItem?.diagrams?.length ?? 0) > 0,
+    });
+  }, [index, total, prefs.auto, currentItem, playerOpen, canvasOpen]);
+
+  
+  useEffect(() => {
+    return () => {
+      remoteHost.current?.leave();
+      remoteHost.current = null;
+    };
+  }, []);
+
+  const startRemote = useCallback(
+    async (network: RemoteNetwork): Promise<void> => {
+      setRemoteNet(network);
+      const code = createRoomCode();
+      setRemoteCode(code);
+      setRemoteQr('');
+      setRemotePeers(0);
+      setRemoteError(null);
+      setRemoteOpen(true);
+      try {
+        const { renderSVG } = await import('uqr');
+        setRemoteQr(renderSVG(remoteUrl(code, network), { ecc: 'M', border: 2, pixelSize: 8 }));
+      } catch {
+        
+      }
+      try {
+        remoteHost.current = await startHost(
+          code,
+          (command) => remoteCommand.current(command),
+          setRemotePeers,
+          () => remoteCanvas.current(),
+          (view) => remoteView.current(view),
+          network,
+        );
+        remoteHost.current.update({
+          index,
+          total,
+          auto: prefs.auto,
+          video: !!currentItem?.video,
+          videoOpen: playerOpen,
+          canvas: (currentItem?.diagrams?.length ?? 0) > 0,
+          canvasOpen: canvasOpen && (currentItem?.diagrams?.length ?? 0) > 0,
+        });
+      } catch {
+        setRemoteError('Não foi possível iniciar o controle. Verifique a conexão.');
+      }
+    },
+    [index, total, prefs.auto, currentItem, playerOpen, canvasOpen],
+  );
+
+  const openRemote = useCallback((): void => {
+    
+    if (remoteHost.current) {
+      setRemoteOpen(true);
+      return;
+    }
+    void startRemote(remoteNet);
+  }, [remoteNet, startRemote]);
+
+  
+  const switchRemoteNetwork = useCallback(
+    (next: RemoteNetwork): void => {
+      if (next === remoteNet) return;
+      remoteHost.current?.leave();
+      remoteHost.current = null;
+      setRemotePeers(0);
+      void startRemote(next);
+    },
+    [remoteNet, startRemote],
+  );
+
+  
+  
+  const closeRemote = useCallback((): void => {
+    setRemoteOpen(false);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      
+      
+      if (overlayMode) {
+        if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
+          event.preventDefault();
+          setOverlayMode(null);
+        }
+        return;
+      }
+
+      if (editorOpen || orderOpen) return;
+      if (canvasOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setCanvasOpen(false);
+        }
+        return;
+      }
+      if (playerOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setPlayerOpen(false);
+        }
+        return;
+      }
+
+      
+      if (overviewOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setOverviewOpen(false);
+        }
+        return;
+      }
+      if (helpOpen) {
+        if (event.key === 'Escape' || event.key === '?') {
+          event.preventDefault();
+          setHelpOpen(false);
+        }
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const editable = !!target &&
+        target.closest('input, select, textarea, [contenteditable="true"], [contenteditable=""]') !== null;
+
+      
+      
+      if (!editable) {
+        if (event.key === 'b' || event.key === 'B') {
+          event.preventDefault();
+          setOverlayMode((current) => (current === 'black' ? null : 'black'));
+          return;
+        }
+        if (event.key === '.') {
+          event.preventDefault();
+          setOverlayMode((current) => (current === 'white' ? null : 'white'));
+          return;
+        }
+        if (event.key === '?') {
+          event.preventDefault();
+          setHelpOpen(true);
+          return;
+        }
+        if (event.key === 'l' || event.key === 'L') {
+          event.preventDefault();
+          setLaserOn((current) => !current);
+          return;
+        }
+        if (event.key === 'g' || event.key === 'G' || event.key === 'o' || event.key === 'O') {
+          if (total > 0) {
+            event.preventDefault();
+            setOverviewOpen(true);
+          }
+          return;
+        }
+        if (event.key === 'p' || event.key === 'P') {
+          event.preventDefault();
+          openPresenter();
+          return;
+        }
+        if (event.key === 'Escape' && jumpBuffer) {
+          event.preventDefault();
+          setJumpBuffer('');
+          return;
+        }
+        if (/^[0-9]$/.test(event.key)) {
+          if (total > 0) {
+            event.preventDefault();
+            setJumpBuffer((current) =>
+              current.length >= JUMP_MAX_DIGITS ? current : current + event.key,
+            );
+          }
+          return;
+        }
+        if (event.key === 'Enter' && jumpBuffer) {
+          event.preventDefault();
+          const page = Math.min(Math.max(Number(jumpBuffer) || 1, 1), total);
+          setIndex(page - 1);
+          setJumpBuffer('');
+          return;
+        }
+      }
+
+      if (event.key === 'Escape' && !document.fullscreenElement) {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (total < 2) return;
+
+      
+      
+      if (target && target.closest('.pcc-stage, button, a, input, select, textarea, [contenteditable="true"]')) {
+        return;
+      }
+
+      let delta = 0;
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === 'PageDown' || event.key === ' ') {
+        delta = 1;
+      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'PageUp') {
+        delta = -1;
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        setIndex(0);
+        return;
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        setIndex(total - 1);
+        return;
+      } else {
+        return;
+      }
+
+      event.preventDefault();
+      setIndex((current) => ((current + delta) % total + total) % total);
+    };
+
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [
+    onClose,
+    total,
+    editorOpen,
+    orderOpen,
+    playerOpen,
+    canvasOpen,
+    overlayMode,
+    overviewOpen,
+    helpOpen,
+    jumpBuffer,
+    openPresenter,
+  ]);
+
+  const toggleAuto = (): void => {
+    setPrefs((current) => ({ ...current, auto: !current.auto }));
+  };
+
+  const changeInterval = (value: string): void => {
+    const next = Number(value);
+    if (isInterval(next)) {
+      setPrefs((current) => ({ ...current, interval: next }));
+    }
+  };
+
+  const pickPdf = (): void => {
+    setImportError(null);
+    fileInputRef.current?.click();
+  };
+
+  const onPdfSelected = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    
+    event.currentTarget.value = '';
+    if (files.length === 0) return;
+
+    setImportError(null);
+    setImporting({ done: 0, total: files.length });
+
+    try {
+      
+      
+      const { importPdfFile } = await import('@/components/presentation/pdf-import');
+      const pages: PaperCurlItem[] = [];
+      for (const file of files) {
+        const itemsFromFile = await importPdfFile(file, (done, totalPages) => {
+          setImporting({ done, total: totalPages });
+        });
+        pages.push(...itemsFromFile);
+      }
+      if (pages.length === 0) {
+        setImportError('Nenhuma página encontrada no PDF.');
+        return;
+      }
+      
+      commitDeck(pages);
+      setIndex(0);
+    } catch (errorCaught: unknown) {
+      setImportError(
+        errorCaught instanceof Error
+          ? `Não foi possível ler o PDF: ${errorCaught.message}`
+          : 'Não foi possível ler o PDF.',
+      );
+    } finally {
+      setImporting(null);
+    }
+  };
+
+  const openAddSlide = (): void => {
+    setEditingIndex(null);
+    setEditingDraft(null);
+    setEditorOpen(true);
+  };
+
+  const openEditSlide = (target: number): void => {
+    const item = deck[target];
+    if (!item) return;
+    setEditingIndex(target);
+    setEditingDraft(
+      item.draft
+        ? cloneSlideDraft(item.draft)
+        : {
+            title: '',
+            subtitle: '',
+            blocks: [{ id: `bg-${Date.now()}`, kind: 'background', src: item.src, dim: 0 }],
+          },
+    );
+    setEditorOpen(true);
+  };
+
+  const handleSaveSlide = (item: PaperCurlItem): void => {
+    if (editingIndex !== null && editingIndex >= 0 && editingIndex < deck.length) {
+      
+      
+      const prev = deck[editingIndex];
+      const next = [...deck];
+      next[editingIndex] = {
+        ...item,
+        id: item.id ?? prev?.id,
+        title: item.title || prev?.title,
+        caption: item.caption || prev?.caption,
+        alt: item.alt || prev?.alt,
+        
+        
+        video: item.video ?? prev?.video,
+        diagrams: item.diagrams && item.diagrams.length > 0 ? item.diagrams : prev?.diagrams,
+        canvasSpot: item.canvasSpot ?? prev?.canvasSpot,
+      };
+      commitDeck(next);
+      setIndex(editingIndex);
+    } else {
+      const next = [...deck, item];
+      commitDeck(next);
+      setIndex(next.length - 1);
+    }
+    setEditorOpen(false);
+    setEditingIndex(null);
+    setEditingDraft(null);
+  };
+
+  const handleReorder = (next: PaperCurlItem[]): void => {
+    const currentSrc = deck[index]?.src;
+    commitDeck(next);
+    if (currentSrc) {
+      const found = next.findIndex((entry) => entry.src === currentSrc);
+      if (found >= 0) setIndex(found);
+    }
+  };
+
+  const video = currentItem?.video;
+  const diagrams = currentItem?.diagrams ?? [];
+  const coverCard = currentItem?.cover;
+  
+  
+  const onScriptDeck = deck !== DEFAULT_DECK;
+  const toggleDeckSet = (): void => {
+    if (onScriptDeck) {
+      commitDeck(DEFAULT_DECK);
+      setIndex(0);
+      return;
+    }
+    if (items.length > 0) {
+      commitDeck(items);
+      setIndex(0);
+    }
+  };
+  
+  
+  const remoteWarning = !window.isSecureContext
+    ? 'Este endereço não é seguro. Para o celular conectar, inicie com "npm run dev:phone" (HTTPS) e aceite o certificado no celular.'
+    : isLocalHost()
+      ? 'Você está em localhost. Abra o site pelo IP da rede (ex.: http://192.168.x.x:3000) para o celular acessar.'
+      : null;
+
+  const countdownMs = countdownMin * 60_000;
+  const countdownRemaining = countdownMs - elapsedMs;
+  const countdownOver = countdownMin > 0 && countdownRemaining <= 0;
+  const timerLabel =
+    countdownMin > 0 ? formatClock(countdownRemaining) : formatClock(elapsedMs);
+  const timerTitle =
+    countdownMin > 0
+      ? `Contagem regressiva de ${countdownMin} min — clique para alternar (desligada, 5, 10, 15)`
+      : 'Tempo decorrido — clique para definir contagem regressiva (5, 10, 15 min)';
+  const progress = total > 0 ? ((index + 1) / total) * 100 : 0;
+
+  const copySlideLink = (): void => {
+    const link = `${window.location.origin}${window.location.pathname}#slide=${index + 1}`;
+    void navigator.clipboard?.writeText(link).catch(() => undefined);
+  };
+
+  return (
+    <div className={'presentation-shell' + (fullscreen ? ' is-fullscreen' : '')}>
+      <header className="presentation-top">
+        <p className="presentation-brand">API Center · Arquitetura</p>
+        <div className="presentation-controls">
+          <div className="presentation-autoplay">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={prefs.auto}
+              aria-label="Reprodução automática"
+              title="Reprodução automática"
+              className="presentation-switch"
+              onClick={toggleAuto}
+              disabled={total < 2}
+            >
+              <span className="presentation-switch-thumb" aria-hidden="true" />
+            </button>
+            <span className="presentation-autoplay-label" aria-hidden="true">
+              Auto
+            </span>
+            <select
+              className="presentation-select"
+              aria-label="Intervalo da reprodução automática"
+              title="Intervalo entre slides"
+              value={prefs.interval}
+              onChange={(event) => changeInterval(event.currentTarget.value)}
+              disabled={!prefs.auto || total < 2}
+            >
+              {INTERVALS.map((ms) => (
+                <option key={ms} value={ms}>
+                  {ms / 1000}s
+                </option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            className="presentation-icon-btn presentation-add"
+            onClick={openAddSlide}
+            aria-label="Adicionar slide"
+            title="Adicionar slide"
+          >
+            {ICON_PLUS}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={() => openEditSlide(index)}
+            aria-label="Editar slide atual"
+            title="Editar slide atual"
+          >
+            {ICON_PENCIL}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={() => setOrderOpen(true)}
+            aria-label="Organizar slides"
+            title="Organizar slides"
+            disabled={total < 2}
+          >
+            {ICON_LAYERS}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={toggleDeckSet}
+            aria-label={onScriptDeck ? 'Voltar aos slides padrão' : 'Ver roteiro de arquitetura'}
+            title={
+              onScriptDeck
+                ? 'Voltar aos slides padrão (PDF)'
+                : items.length > 0
+                  ? 'Ver roteiro de arquitetura'
+                  : 'O roteiro ainda está sendo preparado'
+            }
+            disabled={!onScriptDeck && items.length === 0}
+          >
+            {ICON_SCRIPT}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={pickPdf}
+            aria-label="Importar apresentação em PDF"
+            title="Importar apresentação em PDF (substitui os slides)"
+            disabled={importing !== null}
+          >
+            {ICON_UPLOAD}
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="application/pdf,.pdf"
+            multiple
+            hidden
+            onChange={onPdfSelected}
+          />
+          <button
+            type="button"
+            data-remote-toggle
+            className={'presentation-icon-btn' + (remotePeers > 0 ? ' is-connected' : '')}
+            onClick={() => void openRemote()}
+            aria-label={remotePeers > 0 ? 'Controle pelo celular conectado' : 'Controlar pelo celular'}
+            title={remotePeers > 0 ? 'Controle conectado (ver QR)' : 'Controlar pelo celular (QR)'}
+            disabled={total === 0}
+          >
+            {ICON_QR}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={openPresenter}
+            aria-label="Abrir janela do apresentador"
+            title="Janela do apresentador (P)"
+            disabled={total === 0}
+          >
+            {ICON_MONITOR}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={enterFullscreen}
+            aria-label="Ampliar apresentação"
+            title="Ampliar"
+            disabled={total === 0}
+          >
+            {ICON_EXPAND}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={onClose}
+            aria-label="Fechar apresentação"
+            title="Fechar"
+          >
+            {ICON_CLOSE}
+          </button>
+        </div>
+      </header>
+
+      <div className="presentation-body" ref={bodyRef}>
+        {error && !ready ? (
+          <div className="presentation-error" role="alert">
+            <h2>Não foi possível preparar a apresentação</h2>
+            <p>{error}</p>
+            <div className="presentation-error-actions">
+              {onRetry ? (
+                <button type="button" className="presentation-error-btn" onClick={onRetry}>
+                  Tentar novamente
+                </button>
+              ) : null}
+              <button type="button" className="presentation-error-btn ghost" onClick={onClose}>
+                Fechar
+              </button>
+            </div>
+          </div>
+        ) : !ready ? (
+          <div className="presentation-loader" role="status" aria-live="polite">
+            <span className="presentation-spinner" aria-hidden="true" />
+            <p>
+              {warming
+                ? `Carregando slides… ${warming.done}/${warming.total}`
+                : 'Preparando apresentação…'}
+              {!warming && loading ? ` ${loading.done}/${loading.total}` : ''}
+            </p>
+          </div>
+        ) : (
+          <>
+            <PaperCurlCarousel
+              items={deck}
+              height={fullscreen ? '100%' : 'auto'}
+              paper="#0B1118"
+              effect={fullscreen}
+              autoplay={autoplay}
+              loop
+              rail
+              index={index}
+              onIndexChange={setIndex}
+              stageOverlay={
+                currentItem?.canvasSpot && diagrams.length > 0 ? (
+                  <div className="presentation-card-layer">
+                    {coverCard ? (
+                      <div
+                        className="presentation-card"
+                        aria-hidden="true"
+                        style={
+                          {
+                            left: `${currentItem.canvasSpot.left}%`,
+                            top: `${currentItem.canvasSpot.top}%`,
+                            width: `${currentItem.canvasSpot.width}%`,
+                            height: `${currentItem.canvasSpot.height}%`,
+                            background: coverCard.color,
+                            '--k': cardSide(coverCard) / CARD_BASE_SIZE,
+                          } as CSSProperties
+                        }
+                      >
+                        <span className="presentation-card-badge">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m12 2 9 5-9 5-9-5 9-5Z" />
+                            <path d="m3 12 9 5 9-5" />
+                            <path d="m3 17 9 5 9-5" />
+                          </svg>
+                        </span>
+                        <strong className="presentation-card-title">{coverCard.title}</strong>
+                        <span className="presentation-card-hint">{coverCard.hint}</span>
+                      </div>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="presentation-card-hit"
+                      style={{
+                        left: `${currentItem.canvasSpot.left}%`,
+                        top: `${currentItem.canvasSpot.top}%`,
+                        width: `${currentItem.canvasSpot.width}%`,
+                        height: `${currentItem.canvasSpot.height}%`,
+                      }}
+                      aria-label="Abrir arquitetura no quadro"
+                      title="Abrir arquitetura no quadro"
+                      onPointerDown={(event) => event.stopPropagation()}
+                      onPointerUp={(event) => event.stopPropagation()}
+                      onClick={() => setCanvasOpen(true)}
+                    />
+                  </div>
+                ) : undefined
+              }
+            />
+
+            {video || diagrams.length > 0 ? (
+              <div className="presentation-ctas">
+                {diagrams.length > 0 ? (
+                  <button
+                    type="button"
+                    className="presentation-cta presentation-cta-canvas"
+                    onClick={() => setCanvasOpen(true)}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3 3h18v18H3z" />
+                      <path d="M8 12h3M13 8h3M13 16h3M8 8h.01M8 16h.01" />
+                    </svg>
+                    Visualizar diagrama
+                  </button>
+                ) : null}
+                {video ? (
+                  <button
+                    type="button"
+                    className="presentation-cta"
+                    onClick={() => setPlayerOpen(true)}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                    Assistir vídeo
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              className="presentation-fs-exit"
+              onClick={exitFullscreen}
+              aria-label="Sair da tela cheia"
+              title="Sair da tela cheia"
+            >
+              Sair
+            </button>
+          </>
+        )}
+
+        {importing ? (
+          <div className="presentation-import" role="status" aria-live="polite">
+            <span className="presentation-spinner small" aria-hidden="true" />
+            <span>
+              Importando PDF…
+              {importing.total > 0 ? ` ${importing.done}/${importing.total}` : ''}
+            </span>
+          </div>
+        ) : null}
+
+        {importError ? (
+          <div className="presentation-import-error" role="alert">
+            <span>{importError}</span>
+            <button
+              type="button"
+              className="presentation-import-dismiss"
+              onClick={() => setImportError(null)}
+              aria-label="Fechar aviso"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        {ready && total > 0 ? (
+          <div className="presentation-status" aria-live="off">
+            <button
+              type="button"
+              className={'presentation-status-timer' + (countdownOver ? ' is-over' : '')}
+              onClick={cycleCountdown}
+              title={timerTitle}
+              aria-label={timerTitle}
+            >
+              {ICON_CLOCK}
+              {timerLabel}
+            </button>
+            <div className="presentation-progress" aria-hidden="true">
+              <span className="presentation-progress-fill" style={{ width: `${progress}%` }} />
+            </div>
+            <span className="presentation-status-count">
+              {index + 1} / {total}
+            </span>
+            {currentItem?.title ? (
+              <span className="presentation-status-title">{currentItem.title}</span>
+            ) : null}
+          </div>
+        ) : null}
+
+        {overlayMode ? (
+          <div
+            className={'pres-overlay pres-overlay-' + overlayMode}
+            role="presentation"
+            aria-hidden="true"
+            onClick={() => setOverlayMode(null)}
+          />
+        ) : null}
+
+        {laserOn ? <div ref={laserRef} className="pres-laser" aria-hidden="true" /> : null}
+
+        {jumpBuffer ? (
+          <div className="pres-jump" role="status">
+            Ir para o slide <b>{jumpBuffer}</b> <span>Enter</span>
+          </div>
+        ) : null}
+
+        {helpOpen ? (
+          <div
+            className="pres-help"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Atalhos da apresentação"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setHelpOpen(false);
+            }}
+          >
+            <div className="pres-help-card">
+              <div className="pres-help-head">
+                <h2>Atalhos da apresentação</h2>
+                <span>Esc fecha</span>
+              </div>
+              <dl className="pres-help-grid">
+                <dt>
+                  <kbd>←</kbd>
+                  <kbd>→</kbd>
+                  <kbd>espaço</kbd>
+                </dt>
+                <dd>Navegar entre slides</dd>
+                <dt>
+                  <kbd>Home</kbd>
+                  <kbd>End</kbd>
+                </dt>
+                <dd>Primeiro e último slide</dd>
+                <dt>
+                  <kbd>B</kbd>
+                </dt>
+                <dd>Tela preta (blackout)</dd>
+                <dt>
+                  <kbd>.</kbd>
+                </dt>
+                <dd>Tela branca</dd>
+                <dt>
+                  <kbd>?</kbd>
+                </dt>
+                <dd>Mostrar/ocultar estes atalhos</dd>
+                <dt>
+                  <kbd>L</kbd>
+                </dt>
+                <dd>Laser pointer que segue o mouse</dd>
+                <dt>
+                  <kbd>G</kbd>
+                  <kbd>O</kbd>
+                </dt>
+                <dd>Grade de slides (visão geral)</dd>
+                <dt>
+                  <kbd>P</kbd>
+                </dt>
+                <dd>Abrir a janela do apresentador</dd>
+                <dt>
+                  <kbd>1</kbd>
+                  <kbd>…</kbd>
+                  <kbd>0</kbd>
+                  <kbd>Enter</kbd>
+                </dt>
+                <dd>Digitar o número e pular para o slide</dd>
+              </dl>
+              <div className="pres-help-foot">
+                <button type="button" className="pres-help-copy" onClick={copySlideLink}>
+                  Copiar link deste slide
+                </button>
+                <button type="button" className="pres-help-close" onClick={() => setHelpOpen(false)}>
+                  Fechar
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {overviewOpen ? (
+          <div
+            className="pres-overview"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Grade de slides"
+          >
+            <div className="pres-overview-head">
+              <h2>
+                Visão geral<span>{total} slides · Esc fecha</span>
+              </h2>
+              <button type="button" className="pres-help-close" onClick={() => setOverviewOpen(false)}>
+                Fechar
+              </button>
+            </div>
+            <div className="pres-overview-grid">
+              {deck.map((item, position) => (
+                <button
+                  key={item.id ?? `${item.src}-${position}`}
+                  type="button"
+                  className={'pres-overview-item' + (position === index ? ' is-active' : '')}
+                  aria-label={`Ir para o slide ${position + 1}`}
+                  aria-current={position === index ? 'true' : undefined}
+                  onClick={() => {
+                    setIndex(position);
+                    setOverviewOpen(false);
+                  }}
+                >
+                  <img src={item.src} alt={item.alt ?? item.title ?? `Slide ${position + 1}`} loading="lazy" />
+                  <span className="pres-overview-label">
+                    <b>{position + 1}</b>
+                    <span>{item.title ?? 'Sem título'}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+      {remoteHint ? (
+        <button
+          type="button"
+          className="presentation-remote-hint"
+          onClick={() => {
+            setRemoteHint(null);
+            enterFullscreen();
+          }}
+        >
+          {remoteHint}
+        </button>
+      ) : null}
+
+      {remoteOpen ? (
+        <div
+          className="presentation-remote"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Controle pelo celular"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeRemote();
+          }}
+        >
+          <div className="presentation-remote-card">
+            <button
+              type="button"
+              className="presentation-remote-close"
+              onClick={closeRemote}
+              aria-label="Fechar"
+              title="Fechar"
+            >
+              ×
+            </button>
+            <p className="presentation-remote-kicker">Controle remoto</p>
+            <h2 className="presentation-remote-title">Use o celular como controle</h2>
+            <p className="presentation-remote-desc">
+              Aponte a câmera do celular para o QR. Não precisa instalar nada.
+            </p>
+            <div className="presentation-remote-nets" role="group" aria-label="Onde está o celular">
+              <button
+                type="button"
+                className={'presentation-remote-net' + (remoteNet === 'local' ? ' is-on' : '')}
+                onClick={() => switchRemoteNetwork('local')}
+                aria-pressed={remoteNet === 'local'}
+              >
+                <strong>Mesma rede</strong>
+                <span>Celular e PC no mesmo Wi-Fi · mais rápido</span>
+              </button>
+              <button
+                type="button"
+                className={'presentation-remote-net' + (remoteNet === 'relay' ? ' is-on' : '')}
+                onClick={() => switchRemoteNetwork('relay')}
+                aria-pressed={remoteNet === 'relay'}
+              >
+                <strong>Redes diferentes</strong>
+                <span>Celular no 4G ou em outro Wi-Fi · via internet</span>
+              </button>
+            </div>
+            {remoteNet === 'relay' ? (
+              <p className="presentation-remote-net-note">
+                Passa por um relay na internet, cifrado de ponta a ponta. Pode ficar um pouco mais lento.
+              </p>
+            ) : null}
+            <div className="presentation-remote-qr">
+              {remoteQr ? (
+                <div dangerouslySetInnerHTML={{ __html: remoteQr }} />
+              ) : (
+                <span className="presentation-remote-spinner" aria-hidden="true" />
+              )}
+            </div>
+            <p className="presentation-remote-code">
+              Código <b>{remoteCode}</b>
+            </p>
+            <p
+              className="presentation-remote-status"
+              data-state={remoteError ? 'error' : remotePeers > 0 ? 'connected' : 'waiting'}
+            >
+              <span className="presentation-remote-dot" aria-hidden="true" />
+              {remoteError ?? (remotePeers > 0 ? 'Celular conectado' : 'Aguardando o celular…')}
+            </p>
+            {remoteWarning ? (
+              <p className="presentation-remote-warn">{remoteWarning}</p>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {playerOpen && video ? (
+        <div
+          className="presentation-player"
+          role="dialog"
+          aria-modal="true"
+          aria-label={currentItem?.title ?? 'Vídeo'}
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setPlayerOpen(false);
+          }}
+        >
+          <button
+            type="button"
+            className="presentation-player-close"
+            onClick={() => setPlayerOpen(false)}
+            aria-label="Fechar vídeo"
+            title="Fechar vídeo"
+          >
+            Fechar
+          </button>
+          <div className="presentation-player-frame">
+            {video.kind === 'video' ? (
+              <video key={video.src} src={video.src} controls autoPlay playsInline />
+            ) : (
+              <iframe
+                key={video.src}
+                src={video.src}
+                title={currentItem?.title ?? 'Vídeo'}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+              />
+            )}
+          </div>
+          <a
+            className="presentation-player-open"
+            href={video.src}
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            Abrir em nova aba
+          </a>
+        </div>
+      ) : null}
+
+      {canvasOpen && diagrams.length > 0 ? (
+        <Suspense fallback={null}>
+          <SlideCanvas
+            diagrams={diagrams}
+            title={currentItem?.title}
+            onClose={() => setCanvasOpen(false)}
+            onHandle={registerCanvasHandle}
+          />
+        </Suspense>
+      ) : null}
+
+      {editorOpen ? (
+        <SlideEditor
+          key={editingIndex ?? 'new'}
+          initial={editingDraft ?? undefined}
+          editing={editingIndex !== null}
+          onClose={() => {
+            setEditorOpen(false);
+            setEditingIndex(null);
+            setEditingDraft(null);
+          }}
+          onSave={handleSaveSlide}
+        />
+      ) : null}
+
+      {orderOpen ? (
+        <SlideOrder
+          items={deck}
+          onReorder={handleReorder}
+          onEdit={(target) => {
+            setOrderOpen(false);
+            openEditSlide(target);
+          }}
+          onClose={() => setOrderOpen(false)}
+        />
+      ) : null}
+      </div>
+    </div>
+  );
+}
