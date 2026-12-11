@@ -836,13 +836,13 @@ export type AudiencePoll = { id: string; question: string; options: string[]; op
 export type AudienceState = {
   polls: AudiencePoll[];
   votes: Record<string, number[]>;
-  questions: Array<{ id: string; text: string; at: number }>;
+  questions: Array<{ id: string; text: string; at: number; name?: string }>;
   participants: number;
 };
 
 export type AudienceVote = { pollId: string; choice: number; from: string };
 
-export type AudienceQuestion = { text: string; from: string };
+export type AudienceQuestion = { text: string; from: string; name?: string };
 
 export type AudienceStatus = 'connecting' | 'waiting' | 'connected' | 'error';
 
@@ -875,7 +875,7 @@ export type AudienceHostHandle = {
 export type AudienceHandle = {
   ready: Promise<void>;
   vote: (pollId: string, choice: number) => void;
-  ask: (text: string) => void;
+  ask: (text: string, name?: string) => void;
   leave: () => void;
 };
 
@@ -943,14 +943,21 @@ function audienceApplyVote(store: AudienceStore, from: string, pollId: string, c
   return true;
 }
 
-function audienceApplyQuestion(store: AudienceStore, from: string, text: string): boolean {
+function audienceApplyQuestion(store: AudienceStore, from: string, text: string, name?: string): boolean {
   if (typeof text !== 'string') return false;
   const clean = text.replace(/\s+/g, ' ').trim().slice(0, AUDIENCE_MAX_QUESTION);
   if (!clean) return false;
+  const cleanName =
+    typeof name === 'string' ? name.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
   const now = Date.now();
   store.seen.set(from, now);
   if (store.questions.length >= AUDIENCE_MAX_QUESTIONS) store.questions.shift();
-  store.questions.push({ id: `q-${now.toString(36)}-${randomId()}`, text: clean, at: now });
+  store.questions.push({
+    id: `q-${now.toString(36)}-${randomId()}`,
+    text: clean,
+    at: now,
+    ...(cleanName ? { name: cleanName } : {}),
+  });
   return true;
 }
 
@@ -976,6 +983,9 @@ function audienceAdoptState(store: AudienceStore, next: AudienceState): void {
         id: typeof item.id === 'string' && item.id ? item.id : `q-adopt-${position}-${randomId()}`,
         text: item.text.trim().slice(0, AUDIENCE_MAX_QUESTION),
         at: Number.isFinite(item.at) ? item.at : Date.now(),
+        ...(typeof item.name === 'string' && item.name.trim()
+          ? { name: item.name.trim().slice(0, 60) }
+          : {}),
       }));
   }
 }
@@ -1029,7 +1039,7 @@ async function startAudienceHostLocal(
     if (!payload || typeof payload !== 'object') return;
     const peerId = context?.peerId;
     const from = typeof payload.from === 'string' && payload.from ? payload.from : peerId || 'anon';
-    if (!audienceApplyQuestion(store, from, String(payload.text ?? ''))) return;
+    if (!audienceApplyQuestion(store, from, String(payload.text ?? ''), String(payload.name ?? ''))) return;
     emit();
     broadcast();
   });
@@ -1144,7 +1154,7 @@ async function startAudienceHostRelay(
         if (envelope.t === 'aquestion') {
           const question = envelope.d;
           const from = typeof question.from === 'string' && question.from ? question.from : envelope.from ?? 'anon';
-          if (!audienceApplyQuestion(store, from, String(question.text ?? ''))) return;
+          if (!audienceApplyQuestion(store, from, String(question.text ?? ''), String(question.name ?? ''))) return;
           emit();
           broadcast();
         }

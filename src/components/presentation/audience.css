@@ -258,6 +258,23 @@ body.aud-body {
   line-height: 1.45;
 }
 
+.aud-ask-name {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 12px;
+  background: #0b1220;
+  color: #e8eefb;
+  font: inherit;
+  font-size: 16px;
+}
+
+.aud-ask-name:focus-visible {
+  outline: 2px solid rgba(34, 211, 238, 0.6);
+  outline-offset: 1px;
+}
+
 .aud-ask-input:focus-visible {
   outline: 2px solid rgba(34, 211, 238, 0.6);
   outline-offset: 1px;

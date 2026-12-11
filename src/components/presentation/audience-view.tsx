@@ -20,6 +20,13 @@ export default function AudienceView({ code, network }: AudienceViewProps) {
   const [state, setState] = useState<AudienceState | null>(null);
   const [choices, setChoices] = useState<Record<string, number>>({});
   const [draft, setDraft] = useState('');
+  const [name, setName] = useState(() => {
+    try {
+      return localStorage.getItem('slides-audience-name') ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [asked, setAsked] = useState(false);
   const handleRef = useRef<AudienceHandle | null>(null);
 
@@ -67,7 +74,14 @@ export default function AudienceView({ code, network }: AudienceViewProps) {
     event.preventDefault();
     const clean = draft.replace(/\s+/g, ' ').trim().slice(0, AUDIENCE_MAX_QUESTION);
     if (!clean) return;
-    handleRef.current?.ask(clean);
+    const cleanName = name.replace(/\s+/g, ' ').trim().slice(0, 60);
+    try {
+      if (cleanName) localStorage.setItem('slides-audience-name', cleanName);
+      else localStorage.removeItem('slides-audience-name');
+    } catch {
+
+    }
+    handleRef.current?.ask(clean, cleanName || undefined);
     setDraft('');
     setAsked(true);
   };
@@ -146,6 +160,19 @@ export default function AudienceView({ code, network }: AudienceViewProps) {
       <section className="aud-card">
         <h2 className="aud-card-title">Enviar pergunta</h2>
         <form className="aud-ask" onSubmit={submitQuestion}>
+          <label className="aud-ask-label" htmlFor="aud-name-input">
+            Seu nome
+          </label>
+          <input
+            id="aud-name-input"
+            className="aud-ask-name"
+            type="text"
+            value={name}
+            onChange={(event) => setName(event.target.value.slice(0, 60))}
+            placeholder="Como você quer ser identificado"
+            maxLength={60}
+            autoComplete="name"
+          />
           <label className="aud-ask-label" htmlFor="aud-question-input">
             Sua pergunta para o palestrante
           </label>

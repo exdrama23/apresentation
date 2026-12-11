@@ -635,6 +635,7 @@ export default function PresentationDeck({
     isRelayBrokerCustom() ? getRelayBrokerUrl() : '',
   );
   const [brokerNotice, setBrokerNotice] = useState<string | null>(null);
+  const [audienceNet, setAudienceNet] = useState<RemoteNetwork>('relay');
   const [audienceOpen, setAudienceOpen] = useState(false);
   const [audienceActive, setAudienceActive] = useState(false);
   const [audiencePeers, setAudiencePeers] = useState(0);
@@ -1772,8 +1773,20 @@ export default function PresentationDeck({
 
   const openAudience = useCallback((): void => {
     setAudienceOpen(true);
-    if (!audienceHost.current) void startAudienceChannel(remoteNet);
-  }, [remoteNet, startAudienceChannel]);
+    if (!audienceHost.current) void startAudienceChannel(audienceNet);
+  }, [audienceNet, startAudienceChannel]);
+
+  const switchAudienceNetwork = useCallback(
+    (next: RemoteNetwork): void => {
+      if (next === audienceNet) return;
+      setAudienceNet(next);
+      if (audienceHost.current) {
+        stopAudienceChannel();
+        void startAudienceChannel(next);
+      }
+    },
+    [audienceNet, startAudienceChannel, stopAudienceChannel],
+  );
 
   const beginPollDraft = useCallback((poll: AudiencePoll | null): void => {
     setPollDraftQuestion(poll?.question ?? '');
@@ -1821,14 +1834,14 @@ export default function PresentationDeck({
   const copyAudienceLink = useCallback((): void => {
     const code = audienceCode || remoteCode;
     if (!code) return;
-    const link = audienceUrl(code, remoteNet);
+    const link = audienceUrl(code, audienceNet);
     const fallback = (): void => setAudienceCopied(false);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       void navigator.clipboard.writeText(link).then(() => setAudienceCopied(true), fallback);
     } else {
       fallback();
     }
-  }, [audienceCode, remoteCode, remoteNet]);
+  }, [audienceCode, remoteCode, audienceNet]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
@@ -2680,9 +2693,18 @@ export default function PresentationDeck({
             className={'presentation-icon-btn' + (audiencePeers > 0 ? ' is-connected' : '')}
             onClick={openAudience}
             aria-label="Enquetes e perguntas da plateia"
-            data-tip="Enquetes e Q&A da plateia"
+            data-tip={
+              audienceQuestions.length > 0
+                ? `${audienceQuestions.length} ${audienceQuestions.length === 1 ? 'pergunta recebida' : 'perguntas recebidas'}`
+                : 'Enquetes e Q&A da plateia'
+            }
           >
             {ICON_PEOPLE}
+            {audienceQuestions.length > 0 ? (
+              <span className="presentation-icon-badge" data-kind="question">
+                {audienceQuestions.length}
+              </span>
+            ) : null}
           </button>
           <button
             type="button"
@@ -3652,17 +3674,33 @@ export default function PresentationDeck({
                 <div className="presentation-remote-nets" role="group" aria-label="Canal da plateia">
                   <button
                     type="button"
-                    className="presentation-remote-net is-on"
-                    onClick={() => {
-                      if (audienceActive) stopAudienceChannel();
-                      else void startAudienceChannel(remoteNet);
-                    }}
-                    aria-pressed={audienceActive}
+                    className={'presentation-remote-net' + (audienceNet === 'local' ? ' is-on' : '')}
+                    onClick={() => switchAudienceNetwork('local')}
+                    aria-pressed={audienceNet === 'local'}
                   >
-                    <strong>{audienceActive ? 'Encerrar plateia' : 'Iniciar plateia'}</strong>
-                    <span>{audienceActive ? 'Desliga o canal da plateia' : 'Abre o canal de votos e perguntas'}</span>
+                    <strong>Mesma rede</strong>
+                    <span>Plateia no mesmo Wi-Fi · mais rápido</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={'presentation-remote-net' + (audienceNet === 'relay' ? ' is-on' : '')}
+                    onClick={() => switchAudienceNetwork('relay')}
+                    aria-pressed={audienceNet === 'relay'}
+                  >
+                    <strong>Redes diferentes</strong>
+                    <span>Plateia no 4G ou em outro Wi-Fi · via internet</span>
                   </button>
                 </div>
+                <button
+                  type="button"
+                  className={'relay-btn' + (audienceActive ? '' : ' relay-btn-primary')}
+                  onClick={() => {
+                    if (audienceActive) stopAudienceChannel();
+                    else void startAudienceChannel(audienceNet);
+                  }}
+                >
+                  {audienceActive ? 'Encerrar plateia' : 'Iniciar plateia'}
+                </button>
                 {audienceActive ? (
                   <>
                     <div className="presentation-remote-qr">
@@ -3685,11 +3723,42 @@ export default function PresentationDeck({
                         : 'Aguardando a plateia…'}
                     </p>
                     <div className="presentation-remote-copy">
-                      <code className="presentation-remote-link">{audienceUrl(audienceCode || remoteCode, remoteNet)}</code>
+                      <code className="presentation-remote-link">{audienceUrl(audienceCode || remoteCode, audienceNet)}</code>
                       <button type="button" className="relay-btn" onClick={copyAudienceLink}>
                         {audienceCopied ? 'Copiado!' : 'Copiar link'}
                       </button>
                     </div>
+                    {audienceQuestions.length > 0 ? (
+                      <div className="presentation-remote-questions">
+                        <p className="presentation-remote-questions-title">
+                          Perguntas recebidas
+                        </p>
+                        <ul className="pol-questions">
+                          {audienceQuestions.slice(-4).map((question) => (
+                            <li className="pol-question-item" key={question.id}>
+                              <div className="pol-question-main">
+                                <div className="pol-question-head">
+                                  <span className="pol-question-name">
+                                    {question.name?.trim() || 'Anônimo'}
+                                  </span>
+                                </div>
+                                <p className="pol-question-text">{question.text}</p>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                        <button
+                          type="button"
+                          className="relay-btn"
+                          onClick={() => {
+                            setRemoteOpen(false);
+                            setAudienceOpen(true);
+                          }}
+                        >
+                          Ver todas ({audienceQuestions.length})
+                        </button>
+                      </div>
+                    ) : null}
                   </>
                 ) : (
                   <p className="presentation-remote-net-note">
@@ -3744,7 +3813,7 @@ export default function PresentationDeck({
             {!audienceActive ? (
               <div className="pol-inactive">
                 <p>O canal da plateia não está ativo.</p>
-                <button type="button" className="pol-primary" onClick={() => void startAudienceChannel(remoteNet)}>
+                <button type="button" className="pol-primary" onClick={() => void startAudienceChannel(audienceNet)}>
                   Iniciar plateia
                 </button>
                 <p className="pol-hint">Inicie para receber votos e perguntas. O QR fica no modal de controle, aba Plateia.</p>
@@ -3919,7 +3988,18 @@ export default function PresentationDeck({
                 <ul className="pol-questions">
                   {audienceQuestions.map((question) => (
                     <li className="pol-question-item" key={question.id}>
-                      <span className="pol-question-text">{question.text}</span>
+                      <div className="pol-question-main">
+                        <div className="pol-question-head">
+                          <span className="pol-question-name">{question.name?.trim() || 'Anônimo'}</span>
+                          <span className="pol-question-time">
+                            {new Date(question.at).toLocaleTimeString('pt-BR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                        <p className="pol-question-text">{question.text}</p>
+                      </div>
                       <button
                         type="button"
                         className="pol-remove-question"

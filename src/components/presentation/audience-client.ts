@@ -42,7 +42,7 @@ async function startAudienceLocal(
   const room = joinRoom({ appId: APP_ID }, audienceRoomId(code));
   const state = room.makeAction<AudienceState>('astate');
   const vote = room.makeAction<AudienceVote>('avote');
-  const question = room.makeAction<{ text: string; from: string }>('aquestion');
+  const question = room.makeAction<{ text: string; from: string; name?: string }>('aquestion');
   const hello = room.makeAction<{ a: number }>('ahello');
   const pid = randomId();
 
@@ -82,10 +82,11 @@ async function startAudienceLocal(
     vote(pollId, choice) {
       void vote.send({ pollId, choice, from: pid }).catch(() => undefined);
     },
-    ask(text) {
+    ask(text, name) {
       const clean = text.replace(/\s+/g, ' ').trim().slice(0, AUDIENCE_MAX_QUESTION);
       if (!clean) return;
-      void question.send({ text: clean, from: pid }).catch(() => undefined);
+      const cleanName = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      void question.send({ text: clean, from: pid, ...(cleanName ? { name: cleanName } : {}) }).catch(() => undefined);
     },
     leave() {
       window.clearInterval(heartbeat);
@@ -168,10 +169,11 @@ async function startAudienceRelay(
     vote(pollId, choice) {
       publish({ t: 'avote', d: { pollId, choice, from: pid } });
     },
-    ask(text) {
+    ask(text, name) {
       const clean = text.replace(/\s+/g, ' ').trim().slice(0, AUDIENCE_MAX_QUESTION);
       if (!clean) return;
-      publish({ t: 'aquestion', d: { text: clean, from: pid } });
+      const cleanName = (name ?? '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      publish({ t: 'aquestion', d: { text: clean, from: pid, ...(cleanName ? { name: cleanName } : {}) } });
     },
     leave() {
       window.clearInterval(heartbeat);

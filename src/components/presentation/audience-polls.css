@@ -450,9 +450,37 @@
   background: rgba(11, 18, 32, 0.7);
 }
 
+.pol-question-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pol-question-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pol-question-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #7fd4ff;
+  overflow-wrap: anywhere;
+}
+
+.pol-question-time {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #7c8ba3;
+}
+
 .pol-question-text {
   flex: 1;
   min-width: 0;
+  margin: 0;
   font-size: 14px;
   line-height: 1.45;
   color: #dbe6fb;
