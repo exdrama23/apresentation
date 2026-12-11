@@ -71,6 +71,98 @@ const STORAGE = {
 
 type Prefs = { auto: boolean; interval: Interval };
 
+const THEMES = [
+  { id: 'escuro', label: 'Escuro' },
+  { id: 'claro', label: 'Claro' },
+  { id: 'contraste', label: 'Alto contraste' },
+  { id: 'azul', label: 'Azul institucional' },
+] as const;
+
+type ThemeId = (typeof THEMES)[number]['id'];
+
+const THEME_STORAGE = 'slides-theme';
+const ANALYTICS_STORAGE = 'slides-analytics-v1';
+const ANALYTICS_MAX_ENTRIES = 500;
+const MIN_TRACKED_MS = 1000;
+
+type SlideStat = { ms: number; visits: number };
+type AnalyticsMap = Record<string, SlideStat>;
+
+function isTheme(value: string | null): value is ThemeId {
+  return value !== null && THEMES.some((theme) => theme.id === value);
+}
+
+function loadTheme(): ThemeId {
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE);
+    if (isTheme(stored)) return stored;
+  } catch {
+
+  }
+  return 'escuro';
+}
+
+function parseStat(value: unknown): SlideStat | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as { ms?: unknown; visits?: unknown };
+  const ms = Number(raw.ms);
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const visits = Number(raw.visits);
+  return {
+    ms: Math.round(ms),
+    visits: Number.isFinite(visits) ? Math.max(1, Math.round(visits)) : 1,
+  };
+}
+
+function loadAnalytics(): AnalyticsMap {
+  try {
+    const stored = localStorage.getItem(ANALYTICS_STORAGE);
+    if (!stored) return {};
+    const parsed: unknown = JSON.parse(stored);
+    if (!parsed || typeof parsed !== 'object') return {};
+    const result: AnalyticsMap = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const stat = parseStat(value);
+      if (stat) result[key] = stat;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function pruneAnalytics(map: AnalyticsMap): AnalyticsMap {
+  const entries = Object.entries(map);
+  if (entries.length <= ANALYTICS_MAX_ENTRIES) return map;
+  const kept = entries.sort((a, b) => b[1].ms - a[1].ms).slice(0, ANALYTICS_MAX_ENTRIES);
+  return Object.fromEntries(kept);
+}
+
+function saveAnalytics(map: AnalyticsMap): void {
+  try {
+    localStorage.setItem(ANALYTICS_STORAGE, JSON.stringify(pruneAnalytics(map)));
+  } catch {
+
+  }
+}
+
+function slideKeyOf(item: PaperCurlItem | undefined, position: number): string {
+  if (!item) return `index:${position}`;
+  if (item.id) return `id:${item.id}`;
+  if (item.title) return `title:${item.title}`;
+  if (item.caption) return `caption:${item.caption}`;
+  return `index:${position}`;
+}
+
+function formatDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.round(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
 
 let deckCache: PaperCurlItem[] = DEFAULT_DECK;
 
@@ -243,6 +335,30 @@ const ICON_QR = (
   </svg>
 );
 
+const ICON_PALETTE = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4c0-2.8-4-5-9-5Z" />
+    <circle cx="7.5" cy="10.5" r="1" />
+    <circle cx="10" cy="6.5" r="1" />
+    <circle cx="15" cy="6.5" r="1" />
+  </svg>
+);
+
+const ICON_CHART = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 3v18h18" />
+    <rect x="7" y="11" width="3" height="7" rx="1" />
+    <rect x="12" y="7" width="3" height="11" rx="1" />
+    <rect x="17" y="13" width="3" height="5" rx="1" />
+  </svg>
+);
+
+const ICON_CHECK = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m5 12 4 4L19 6" />
+  </svg>
+);
+
 export default function PresentationDeck({
   items,
   onClose,
@@ -285,10 +401,18 @@ export default function PresentationDeck({
   const [laserOn, setLaserOn] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
+  const [theme, setTheme] = useState<ThemeId>(loadTheme);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const [metricsOpen, setMetricsOpen] = useState(false);
+  const [analytics, setAnalytics] = useState<AnalyticsMap>(loadAnalytics);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const deckFileInputRef = useRef<HTMLInputElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const themeMenuRef = useRef<HTMLDivElement | null>(null);
+  const analyticsRef = useRef<AnalyticsMap>(analytics);
+  const enteredAtRef = useRef<number>(Date.now());
+  const visitedKeyRef = useRef<string | null>(null);
   const deckRef = useRef<PaperCurlItem[]>(deck);
   const saveTimer = useRef<number | null>(null);
   const seeded = useRef(deckCache.length > 0);
@@ -320,6 +444,33 @@ export default function PresentationDeck({
     deckCache = next;
     setDeck(next);
   }, []);
+
+  const recordTime = useCallback((key: string, deltaMs: number): void => {
+    if (deltaMs < MIN_TRACKED_MS) return;
+    setAnalytics((current) => {
+      const prev = current[key] ?? { ms: 0, visits: 0 };
+      const next = { ...current, [key]: { ...prev, ms: prev.ms + deltaMs } };
+      analyticsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const recordVisit = useCallback((key: string): void => {
+    setAnalytics((current) => {
+      const prev = current[key] ?? { ms: 0, visits: 0 };
+      const next = { ...current, [key]: { ...prev, visits: prev.visits + 1 } };
+      analyticsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const flushCurrentStats = useCallback((): void => {
+    const key = visitedKeyRef.current;
+    if (!key) return;
+    const now = Date.now();
+    recordTime(key, now - enteredAtRef.current);
+    enteredAtRef.current = now;
+  }, [recordTime]);
 
   useEffect(() => {
     if (deckCache !== DEFAULT_DECK) {
@@ -405,6 +556,44 @@ export default function PresentationDeck({
       
     }
   }, [prefs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(THEME_STORAGE, theme);
+    } catch {
+
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    analyticsRef.current = analytics;
+    saveAnalytics(analytics);
+  }, [analytics]);
+
+  useEffect(() => {
+    if (restoring || total === 0) return;
+    const now = Date.now();
+    const key = slideKeyOf(deckRef.current[index], index);
+    const previous = visitedKeyRef.current;
+    if (previous !== key) {
+      if (previous !== null) recordTime(previous, now - enteredAtRef.current);
+      recordVisit(key);
+      visitedKeyRef.current = key;
+      enteredAtRef.current = now;
+    }
+  }, [index, deck, restoring, total, recordTime, recordVisit]);
+
+  useEffect(() => {
+    return () => {
+      const key = visitedKeyRef.current;
+      if (!key) return;
+      const delta = Date.now() - enteredAtRef.current;
+      if (delta < MIN_TRACKED_MS) return;
+      const current = analyticsRef.current;
+      const prev = current[key] ?? { ms: 0, visits: 0 };
+      saveAnalytics({ ...current, [key]: { ...prev, ms: prev.ms + delta } });
+    };
+  }, []);
 
   
   
@@ -528,6 +717,23 @@ export default function PresentationDeck({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [exportOpen]);
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const menu = themeMenuRef.current;
+      if (menu && !menu.contains(event.target as Node)) setThemeMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setThemeMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [themeMenuOpen]);
 
   
   useEffect(() => {
@@ -786,6 +992,23 @@ export default function PresentationDeck({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (metricsOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          flushCurrentStats();
+          setMetricsOpen(false);
+        }
+        return;
+      }
+
+      if (themeMenuOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setThemeMenuOpen(false);
+        }
+        return;
+      }
+
       if (revealOpen) return;
 
       if (whiteboardOpen) {
@@ -960,6 +1183,9 @@ export default function PresentationDeck({
     openPresenter,
     whiteboardOpen,
     revealOpen,
+    metricsOpen,
+    themeMenuOpen,
+    flushCurrentStats,
   ]);
 
   const toggleAuto = (): void => {
@@ -1174,8 +1400,47 @@ export default function PresentationDeck({
     void navigator.clipboard?.writeText(link).catch(() => undefined);
   };
 
+  const openMetrics = (): void => {
+    flushCurrentStats();
+    setMetricsOpen(true);
+  };
+
+  const closeMetrics = (): void => {
+    flushCurrentStats();
+    setMetricsOpen(false);
+  };
+
+  const resetAnalytics = (): void => {
+    analyticsRef.current = {};
+    setAnalytics({});
+    try {
+      localStorage.removeItem(ANALYTICS_STORAGE);
+    } catch {
+
+    }
+    enteredAtRef.current = Date.now();
+  };
+
+  const statsRows = deck.map((item, position) => {
+    const key = slideKeyOf(item, position);
+    const stat = analytics[key];
+    return {
+      key,
+      position,
+      title: item.title ?? `Slide ${position + 1}`,
+      ms: stat?.ms ?? 0,
+      visits: stat?.visits ?? 0,
+    };
+  });
+  const totalTrackedMs = statsRows.reduce((sum, row) => sum + row.ms, 0);
+  const visitedSlides = statsRows.filter((row) => row.visits > 0).length;
+  const averageMs = visitedSlides > 0 ? totalTrackedMs / visitedSlides : 0;
+
   return (
-    <div className={'presentation-shell' + (fullscreen ? ' is-fullscreen' : '')}>
+    <div
+      className={'presentation-shell' + (fullscreen ? ' is-fullscreen' : '')}
+      data-slides-theme={theme}
+    >
       <header className="presentation-top">
         <p className="presentation-brand">API Center · Arquitetura</p>
         <div className="presentation-controls">
@@ -1209,6 +1474,41 @@ export default function PresentationDeck({
                 </option>
               ))}
             </select>
+          </div>
+          <div className="thm-wrap" ref={themeMenuRef}>
+            <button
+              type="button"
+              className={'presentation-icon-btn thm-trigger' + (themeMenuOpen ? ' is-open' : '')}
+              onClick={() => setThemeMenuOpen((open) => !open)}
+              aria-label="Tema visual"
+              title="Tema visual"
+              aria-haspopup="menu"
+              aria-expanded={themeMenuOpen}
+            >
+              {ICON_PALETTE}
+            </button>
+            {themeMenuOpen ? (
+              <div className="thm-menu" role="menu" aria-label="Tema visual">
+                <p className="thm-menu-title">Tema do deck</p>
+                {THEMES.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={theme === option.id}
+                    className={'thm-item' + (theme === option.id ? ' is-active' : '')}
+                    onClick={() => {
+                      setTheme(option.id);
+                      setThemeMenuOpen(false);
+                    }}
+                  >
+                    <span className={'thm-swatch thm-swatch-' + option.id} aria-hidden="true" />
+                    <span className="thm-item-label">{option.label}</span>
+                    {theme === option.id ? <span className="thm-check" aria-hidden="true">{ICON_CHECK}</span> : null}
+                  </button>
+                ))}
+              </div>
+            ) : null}
           </div>
           <button
             type="button"
@@ -1384,6 +1684,16 @@ export default function PresentationDeck({
             title="Quadro branco (W)"
           >
             {ICON_WHITEBOARD}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={openMetrics}
+            aria-label="Estatísticas de tempo por slide"
+            title="Estatísticas de tempo por slide"
+            disabled={total === 0}
+          >
+            {ICON_CHART}
           </button>
           <button
             type="button"
@@ -1634,6 +1944,82 @@ export default function PresentationDeck({
         {jumpBuffer ? (
           <div className="pres-jump" role="status">
             Ir para o slide <b>{jumpBuffer}</b> <span>Enter</span>
+          </div>
+        ) : null}
+
+        {metricsOpen ? (
+          <div
+            className="sta-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Estatísticas de tempo por slide"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) closeMetrics();
+            }}
+          >
+            <div className="sta-card">
+              <div className="sta-head">
+                <div>
+                  <p className="sta-kicker">Analytics</p>
+                  <h2 className="sta-title">Tempo por slide</h2>
+                </div>
+                <button
+                  type="button"
+                  className="sta-close"
+                  onClick={closeMetrics}
+                  aria-label="Fechar estatísticas"
+                  title="Fechar (Esc)"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="sta-summary">
+                <div className="sta-sum">
+                  <span>Tempo total</span>
+                  <strong>{formatDuration(totalTrackedMs)}</strong>
+                </div>
+                <div className="sta-sum">
+                  <span>Média por slide visitado</span>
+                  <strong>{formatDuration(averageMs)}</strong>
+                </div>
+                <div className="sta-sum">
+                  <span>Slides visitados</span>
+                  <strong>
+                    {visitedSlides} / {total}
+                  </strong>
+                </div>
+              </div>
+              <div className="sta-table-wrap">
+                <table className="sta-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">#</th>
+                      <th scope="col">Slide</th>
+                      <th scope="col">Tempo</th>
+                      <th scope="col">Visitas</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {statsRows.map((row) => (
+                      <tr key={row.key} className={row.position === index ? 'is-current' : undefined}>
+                        <td className="sta-num">{row.position + 1}</td>
+                        <td className="sta-name" title={row.title}>
+                          {row.title}
+                        </td>
+                        <td className="sta-time">{formatDuration(row.ms)}</td>
+                        <td className="sta-visits">{row.visits}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="sta-foot">
+                <p className="sta-note">Tempo acumulado neste navegador.</p>
+                <button type="button" className="sta-reset" onClick={resetAnalytics}>
+                  Zerar estatísticas
+                </button>
+              </div>
+            </div>
           </div>
         ) : null}
 
