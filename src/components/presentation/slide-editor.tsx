@@ -16,10 +16,12 @@ import {
   CARD_MAX_SIZE,
   CARD_MIN_SIZE,
   cardSide,
+  CHART_THEMES,
   cloneSlideDraft,
   CODE_LANGUAGES,
   CODE_THEMES,
   DEFAULT_CARD,
+  DEFAULT_CHART_OPTION,
   FONT_OPTIONS,
   parseVideoUrl,
   renderCodeBlock,
@@ -107,6 +109,7 @@ let mermaidSeq = 0;
 
 type CodeBlock = Extract<SlideBlock, { kind: 'code' }>;
 type MathBlock = Extract<SlideBlock, { kind: 'math' }>;
+type ChartBlock = Extract<SlideBlock, { kind: 'chart' }>;
 
 const BLOCK_LABELS: Record<SlideBlock['kind'], string> = {
   text: 'Texto',
@@ -115,6 +118,7 @@ const BLOCK_LABELS: Record<SlideBlock['kind'], string> = {
   mermaid: 'Mermaid',
   code: 'Código',
   math: 'Fórmula',
+  chart: 'Gráfico',
   background: 'Fundo',
 };
 
@@ -160,6 +164,51 @@ function MathPreview({ block }: { block: MathBlock }) {
     <div className="se-math-preview" dangerouslySetInnerHTML={{ __html: html }} />
   ) : (
     <pre className="se-code-fallback">{block.latex || ' '}</pre>
+  );
+}
+
+type EchartsInstance = ReturnType<(typeof import('echarts'))['init']>;
+
+function ChartPreview({ block }: { block: ChartBlock }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    let cancelled = false;
+    let chart: EchartsInstance | null = null;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const echarts = await import('echarts');
+          if (cancelled || !hostRef.current) return;
+          const option = JSON.parse(block.option);
+          chart = echarts.init(hostRef.current, block.theme === 'dark' ? 'dark' : undefined);
+          chart.setOption(option);
+          if (!cancelled) setError(null);
+        } catch {
+          if (!cancelled) setError('JSON inválido — revise a opção ECharts.');
+        }
+      })();
+    }, 300);
+    const ro = new ResizeObserver(() => {
+      chart?.resize();
+    });
+    ro.observe(el);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      ro.disconnect();
+      chart?.dispose();
+    };
+  }, [block.option, block.theme]);
+
+  return (
+    <div className="se-chart">
+      <div className="se-chart-preview" ref={hostRef} />
+      {error ? <p className="se-chart-fallback">{error}</p> : null}
+    </div>
   );
 }
 
@@ -224,6 +273,11 @@ export default function SlideEditor({ onClose, onSave, initial, editing = false 
       ]);
     } else if (kind === 'math') {
       setBlocks((c) => [...c, { id: nextId(), kind: 'math', latex: '', display: true }]);
+    } else if (kind === 'chart') {
+      setBlocks((c) => [
+        ...c,
+        { id: nextId(), kind: 'chart', option: DEFAULT_CHART_OPTION, theme: 'default' },
+      ]);
     } else if (kind === 'background') {
       
       setBlocks((current) => {
@@ -698,6 +752,34 @@ export default function SlideEditor({ onClose, onSave, initial, editing = false 
         </div>
       ) : null}
 
+      {block.kind === 'chart' ? (
+        <div className="se-fields">
+          <label className="se-field">
+            <span>Opção ECharts (JSON)</span>
+            <textarea
+              className="se-textarea se-code"
+              rows={8}
+              spellCheck={false}
+              value={block.option}
+              onChange={(e) => patchBlock(block.id, { option: e.currentTarget.value })}
+              placeholder={'{ "xAxis": { "type": "category", "data": ["A", "B"] }, "series": [{ "type": "bar", "data": [1, 2] }] }'}
+            />
+          </label>
+          <label className="se-field se-field-sm">
+            <span>Tema</span>
+            <select
+              value={block.theme ?? 'default'}
+              onChange={(e) => patchBlock(block.id, { theme: e.currentTarget.value })}
+            >
+              {CHART_THEMES.map((theme) => (
+                <option key={theme} value={theme}>{theme}</option>
+              ))}
+            </select>
+          </label>
+          <ChartPreview block={block} />
+        </div>
+      ) : null}
+
       {block.kind === 'mermaid' ? (
         <div className="se-fields">
           <label className="se-field se-mm-load">
@@ -768,6 +850,7 @@ export default function SlideEditor({ onClose, onSave, initial, editing = false 
               <button type="button" onClick={() => addBlock('video')}>+ Vídeo</button>
               <button type="button" onClick={() => addBlock('code')}>+ Código</button>
               <button type="button" onClick={() => addBlock('math')}>+ Fórmula</button>
+              <button type="button" onClick={() => addBlock('chart')}>+ Gráfico</button>
               <button
                 type="button"
                 onClick={() => setMermaidPicker((open) => !open)}

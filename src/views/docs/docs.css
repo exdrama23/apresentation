@@ -2920,6 +2920,28 @@ body.docs-locked {
   margin: 6px 0;
 }
 
+.se-chart {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.se-chart-preview {
+  width: 100%;
+  height: 300px;
+  border: 1px solid #1F3A4D;
+  border-radius: 12px;
+  background: #0A141C;
+  overflow: hidden;
+}
+
+.se-chart-fallback {
+  margin: 0;
+  color: #F87171;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
 .se-field-sm {
   width: 96px;
 }

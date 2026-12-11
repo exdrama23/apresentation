@@ -47,6 +47,7 @@ export type SlideBlock =
   | { id: string; kind: 'mermaid'; code: string; svg: string; card?: SlideCard }
   | { id: string; kind: 'code'; code: string; lang: string; theme: string }
   | { id: string; kind: 'math'; latex: string; display?: boolean }
+  | { id: string; kind: 'chart'; option: string; theme?: string }
   | { id: string; kind: 'background'; src: string; dim?: number };
 
 export const CODE_LANGUAGES = [
@@ -73,6 +74,32 @@ export type CodeLanguage = (typeof CODE_LANGUAGES)[number];
 export const CODE_THEMES = ['github-dark', 'github-light', 'vitesse-dark', 'nord'] as const;
 
 export type CodeTheme = (typeof CODE_THEMES)[number];
+
+export const CHART_THEMES = ['default', 'dark'] as const;
+
+export type ChartTheme = (typeof CHART_THEMES)[number];
+
+export const DEFAULT_CHART_OPTION = JSON.stringify(
+  {
+    tooltip: { trigger: 'axis' },
+    grid: { left: 48, right: 24, top: 40, bottom: 40 },
+    xAxis: { type: 'category', data: ['Jan', 'Fev', 'Mar'] },
+    yAxis: { type: 'value' },
+    series: [
+      {
+        name: 'Vendas',
+        type: 'bar',
+        data: [120, 200, 150],
+        itemStyle: { color: '#52a8ff' },
+      },
+    ],
+  },
+  null,
+  2,
+);
+
+const CHART_CAPTURE_W = 1288;
+const CHART_CAPTURE_H = 560;
 
 export type SlideDraft = {
   title: string;
@@ -225,6 +252,56 @@ function loadKatex(): Promise<KatexLib> {
     });
   }
   return katexPromise;
+}
+
+type EchartsLib = typeof import('echarts');
+
+let echartsPromise: Promise<EchartsLib> | null = null;
+function loadEcharts(): Promise<EchartsLib> {
+  if (!echartsPromise) echartsPromise = import('echarts');
+  return echartsPromise;
+}
+
+const chartPlaceholderHtml =
+  '<div style="display:flex;align-items:center;justify-content:center;max-height:560px;padding:24px;border:1px dashed #1F3A4D;border-radius:12px;color:#8FA6B8;font-size:15px;text-align:center">Gráfico inválido — verifique o JSON da opção ECharts.</div>';
+
+export async function renderChartImage(
+  block: Extract<SlideBlock, { kind: 'chart' }>,
+  width: number,
+  height: number,
+): Promise<string> {
+  const option = JSON.parse(block.option) as Record<string, unknown>;
+  const echarts = await loadEcharts();
+  const el = document.createElement('div');
+  el.style.position = 'fixed';
+  el.style.left = '-20000px';
+  el.style.top = '0';
+  el.style.width = `${width}px`;
+  el.style.height = `${height}px`;
+  document.body.appendChild(el);
+  const theme = block.theme === 'dark' ? 'dark' : undefined;
+  const chart = echarts.init(el, theme, { renderer: 'canvas' });
+  try {
+    chart.setOption(option);
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+    });
+    return chart.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#0B1118' });
+  } finally {
+    chart.dispose();
+    el.remove();
+  }
+}
+
+export async function renderChartBlockHtml(
+  block: Extract<SlideBlock, { kind: 'chart' }>,
+): Promise<string> {
+  try {
+    const url = await renderChartImage(block, CHART_CAPTURE_W, CHART_CAPTURE_H);
+    return `<div style="display:flex;justify-content:center"><img src="${url}" alt="" style="max-width:100%;max-height:560px;object-fit:contain;border-radius:12px;background:#0B1118" /></div>`;
+  } catch {
+    return chartPlaceholderHtml;
+  }
 }
 
 const CODE_FONT = "Consolas, ui-monospace, 'Courier New', monospace";
@@ -390,6 +467,8 @@ export async function buildSlideMarkup(draft: SlideDraft): Promise<string> {
         rendered.set(block.id, await renderCodeBlock(block));
       } else if (block.kind === 'math') {
         rendered.set(block.id, await renderMathHtml(block.latex, !!block.display));
+      } else if (block.kind === 'chart') {
+        rendered.set(block.id, await renderChartBlockHtml(block));
       }
     }),
   );
@@ -408,6 +487,9 @@ export async function buildSlideMarkup(draft: SlideDraft): Promise<string> {
       }
       if (block.kind === 'math') {
         return rendered.get(block.id) ?? `<div style="text-align:center;color:#F2F7FC;font-size:20px">${escapeHtml(block.latex)}</div>`;
+      }
+      if (block.kind === 'chart') {
+        return rendered.get(block.id) ?? chartPlaceholderHtml;
       }
       return mermaidBlockHtml(block);
     })
@@ -486,6 +568,13 @@ export async function captureDraft(draft: SlideDraft): Promise<PaperCurlItem> {
         diagrams.push({ svg: block.svg, title: block.card?.title || draft.title.trim() || undefined });
       } else if (block.kind === 'image' && block.src && block.card?.enabled) {
         diagrams.push({ src: block.src, title: block.card.title || draft.title.trim() || undefined });
+      } else if (block.kind === 'chart') {
+        try {
+          const chartSrc = await renderChartImage(block, CHART_CAPTURE_W, CHART_CAPTURE_H);
+          diagrams.push({ src: chartSrc, title: draft.title.trim() || undefined });
+        } catch {
+          void 0;
+        }
       }
     }
 
