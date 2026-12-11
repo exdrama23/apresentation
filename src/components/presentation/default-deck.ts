@@ -1,8 +1,8 @@
 import type { PaperCurlItem } from '@/components/ui/paper-curl-carousel';
 
-const TOTAL = 12;
+const TOTAL = 14;
 const BASE = '/assets/pdf/apicenter';
-const VERSION = '2026-12-11-impacto';
+const VERSION = '2026-12-11-impacto-2';
 
 const DECK_TITLE = 'Redes Sociais e Isolamento Social em Jovens Universitários';
 
