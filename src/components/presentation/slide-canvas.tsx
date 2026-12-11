@@ -4,6 +4,7 @@ import {
   TransformWrapper,
   useControls,
   useTransformComponent,
+  type ReactZoomPanPinchRef,
 } from 'react-zoom-pan-pinch';
 import type { RemoteView } from './slide-remote';
 
@@ -20,6 +21,7 @@ export type SlideCanvasProps = {
   onClose: () => void;
   
   onHandle?: (handle: SlideCanvasHandle | null) => void;
+  onLocalView?: (view: RemoteView) => void;
 };
 
 function ScaleBadge() {
@@ -32,7 +34,13 @@ function ScaleBadge() {
 }
 
 
-function ViewBridge({ onHandle }: { onHandle?: (handle: SlideCanvasHandle | null) => void }) {
+function ViewBridge({
+  onHandle,
+  applying,
+}: {
+  onHandle?: (handle: SlideCanvasHandle | null) => void;
+  applying: { current: boolean };
+}) {
   const { setTransform, fitToView } = useControls();
   const hasRemote = useRef(false);
   const fitTimers = useRef<number[]>([]);
@@ -52,14 +60,18 @@ function ViewBridge({ onHandle }: { onHandle?: (handle: SlideCanvasHandle | null
         hasRemote.current = true;
         
         cancelFit();
+        applying.current = true;
         void setTransform(view.positionX, view.positionY, view.scale, 0);
+        window.setTimeout(() => {
+          applying.current = false;
+        }, 220);
       },
     });
     return () => {
       onHandle(null);
       cancelFit();
     };
-  }, [onHandle, setTransform, fitToView]);
+  }, [onHandle, setTransform, fitToView, applying]);
   return null;
 }
 
@@ -94,7 +106,17 @@ function CanvasToolbar({ onClose }: { onClose: () => void }) {
 }
 
 
-export default function SlideCanvas({ diagrams, title, onClose, onHandle }: SlideCanvasProps) {
+export default function SlideCanvas({ diagrams, title, onClose, onHandle, onLocalView }: SlideCanvasProps) {
+  const applying = useRef(false);
+  const lastSent = useRef(0);
+  const handleTransform = (ref: ReactZoomPanPinchRef): void => {
+    if (!onLocalView || applying.current) return;
+    const now = Date.now();
+    if (now - lastSent.current < 60) return;
+    lastSent.current = now;
+    const { scale, positionX, positionY } = ref.state;
+    onLocalView({ scale, positionX, positionY });
+  };
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
@@ -125,9 +147,10 @@ export default function SlideCanvas({ diagrams, title, onClose, onHandle }: Slid
         wheel={{ step: 0.12 }}
         doubleClick={{ mode: 'zoomIn', step: 0.7 }}
         panning={{ velocityDisabled: true }}
+        onTransform={handleTransform}
       >
         <CanvasToolbar onClose={onClose} />
-        <ViewBridge onHandle={onHandle} />
+        <ViewBridge onHandle={onHandle} applying={applying} />
         <TransformComponent
           wrapperClass="mc-viewport"
           contentClass="mc-content"

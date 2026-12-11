@@ -14,7 +14,7 @@ function ScaleBadge() {
 }
 
 
-function AutoFit() {
+function AutoFit({ hasRemote }: { hasRemote: { current: boolean } }) {
   const { fitToView } = useControls();
   
   
@@ -22,13 +22,17 @@ function AutoFit() {
   const fitRef = useRef(fitToView);
   fitRef.current = fitToView;
   useEffect(() => {
-    const first = window.setTimeout(() => void fitRef.current(), 50);
-    const settle = window.setTimeout(() => void fitRef.current(), 320);
+    const first = window.setTimeout(() => {
+      if (!hasRemote.current) void fitRef.current();
+    }, 50);
+    const settle = window.setTimeout(() => {
+      if (!hasRemote.current) void fitRef.current();
+    }, 320);
     return () => {
       window.clearTimeout(first);
       window.clearTimeout(settle);
     };
-  }, []);
+  }, [hasRemote]);
   return null;
 }
 
@@ -53,14 +57,20 @@ export default function RemoteCanvas({
   payload,
   onClose,
   onViewChange,
+  remoteView,
 }: {
   payload: RemoteCanvasPayload;
   onClose: () => void;
   onViewChange?: (view: RemoteView) => void;
+  remoteView?: RemoteView | null;
 }) {
   const lastSent = useRef(0);
+  const transformRef = useRef<ReactZoomPanPinchRef | null>(null);
+  const suppressUntil = useRef(Date.now() + 700);
+  const hasRemote = useRef(false);
   const sendView = (ref: ReactZoomPanPinchRef, force = false): void => {
     if (!onViewChange) return;
+    if (Date.now() < suppressUntil.current) return;
     const now = Date.now();
     
     if (!force && now - lastSent.current < 60) return;
@@ -69,9 +79,19 @@ export default function RemoteCanvas({
     onViewChange({ scale, positionX, positionY });
   };
 
+  useEffect(() => {
+    if (!remoteView) return;
+    const ref = transformRef.current;
+    if (!ref) return;
+    hasRemote.current = true;
+    suppressUntil.current = Date.now() + 260;
+    void ref.setTransform(remoteView.positionX, remoteView.positionY, remoteView.scale, 0);
+  }, [remoteView]);
+
   return (
     <div className="src-overlay" role="dialog" aria-modal="true" aria-label={payload.title ?? 'Quadro'}>
       <TransformWrapper
+        ref={transformRef}
         initialScale={1}
         minScale={0.08}
         maxScale={10}
@@ -87,7 +107,7 @@ export default function RemoteCanvas({
         onInit={(ref) => sendView(ref, true)}
       >
         <Toolbar title={payload.title ?? 'Quadro'} onClose={onClose} />
-        <AutoFit />
+        <AutoFit hasRemote={hasRemote} />
         <TransformComponent wrapperClass="src-viewport" contentClass="src-content">
           <div className="src-board">
             {payload.diagrams.map((diagram, index) => (

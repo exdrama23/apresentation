@@ -748,16 +748,17 @@ body.slide-remote-body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 32px;
-  padding: 40px;
+  gap: 56px;
+  padding: 100px 120px;
 }
 
 .src-diagram {
-  width: 1200px;
-  max-width: 1200px;
+  width: 1280px;
+  max-width: 1280px;
   margin: 0;
-  padding: 40px 48px;
-  border-radius: 16px;
+  padding: 56px 64px;
+  border: 1px solid #e0e0d6;
+  border-radius: 18px;
   background: #ffffff;
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.4);
 }
@@ -793,14 +794,8 @@ body.slide-remote-body {
 }
 
 @media (max-width: 480px) {
-  .src-board {
-    padding: 24px;
-  }
-
-  .src-diagram {
-    width: 900px;
-    max-width: 900px;
-    padding: 28px;
+  .src-overlay .src-viewport {
+    touch-action: none;
   }
 }
 

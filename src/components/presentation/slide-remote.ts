@@ -16,6 +16,43 @@ export type RemoteCommand =
 
 export type RemoteCommandEnvelope = RemoteCommand | { cmd: RemoteCommand; from?: string };
 
+export type RemoteCapabilities = {
+  nav: boolean;
+  laser: boolean;
+  draw: boolean;
+  teleprompter: boolean;
+  text: boolean;
+  file: boolean;
+  video: boolean;
+  canvas: boolean;
+  auto: boolean;
+  fullscreen: boolean;
+  close: boolean;
+};
+
+export const DEFAULT_REMOTE_CAPABILITIES: RemoteCapabilities = {
+  nav: true,
+  laser: true,
+  draw: true,
+  teleprompter: true,
+  text: true,
+  file: true,
+  video: true,
+  canvas: true,
+  auto: true,
+  fullscreen: true,
+  close: true,
+};
+
+export function normalizeRemoteCapabilities(raw: unknown): RemoteCapabilities {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Partial<RemoteCapabilities>;
+  const next = { ...DEFAULT_REMOTE_CAPABILITIES };
+  for (const key of Object.keys(next) as Array<keyof RemoteCapabilities>) {
+    if (typeof input[key] === 'boolean') next[key] = input[key] as boolean;
+  }
+  return next;
+}
+
 export type RemoteSnapshot = {
   index: number;
   total: number;
@@ -27,6 +64,7 @@ export type RemoteSnapshot = {
   title: string | null;
   notes: string | null;
   nextThumb: string | null;
+  caps: RemoteCapabilities;
 };
 
 export type RemoteLaser = { x: number; y: number; on: boolean; from?: string };
@@ -291,6 +329,7 @@ export type HostHandle = {
   update: (snapshot: RemoteSnapshot) => void;
   
   sendCanvas: (payload: RemoteCanvasPayload) => void;
+  sendView: (view: RemoteView) => void;
   leave: () => void;
 };
 
@@ -343,7 +382,7 @@ export async function startHost(
     if (!payload || typeof payload !== 'object') return;
     const next = payload as RemoteLaser;
     if (!Number.isFinite(next.x) || !Number.isFinite(next.y)) return;
-    onLaser({ x: next.x, y: next.y, on: !!next.on });
+    onLaser({ x: next.x, y: next.y, on: !!next.on, from: next.from });
   });
 
   text.onMessage((payload) => {
@@ -394,6 +433,9 @@ export async function startHost(
     sendCanvas(payload) {
       if (peers > 0) void canvas.send(payload).catch(() => undefined);
     },
+    sendView(next) {
+      if (peers > 0) void view.send(next).catch(() => undefined);
+    },
     leave() {
       void room.leave().catch(() => undefined);
     },
@@ -419,10 +461,11 @@ export async function startController(
   onCanvas: (payload: RemoteCanvasPayload) => void,
   network: RemoteNetwork = 'local',
   onError: (message: string) => void = () => undefined,
+  onView: (view: RemoteView) => void = () => undefined,
 ): Promise<ControllerHandle> {
   onStatus('connecting');
   if (network === 'relay') {
-    return startControllerRelay(code, onSnapshot, onStatus, onCanvas, onError);
+    return startControllerRelay(code, onSnapshot, onStatus, onCanvas, onError, onView);
   }
   const { joinRoom } = await import('trystero');
   const room = joinRoom({ appId: APP_ID }, `slides-${code}`);
@@ -445,6 +488,9 @@ export async function startController(
   });
   canvas.onMessage((payload) => {
     if (payload && typeof payload === 'object') onCanvas(payload as RemoteCanvasPayload);
+  });
+  view.onMessage((payload) => {
+    if (payload && typeof payload === 'object') onView(payload as RemoteView);
   });
   err.onMessage((payload) => {
     if (!payload || typeof payload !== 'object') return;
@@ -582,7 +628,7 @@ async function startHostRelay(
           return;
         }
         if (envelope.t === 'laser') {
-          onLaser(envelope.d);
+          onLaser({ ...envelope.d, from: envelope.from ?? envelope.d.from });
           return;
         }
         if (envelope.t === 'text') {
@@ -655,6 +701,9 @@ async function startHostRelay(
     sendCanvas(payload) {
       publish({ t: 'canvas', d: payload });
     },
+    sendView(next) {
+      publish({ t: 'view', d: next });
+    },
     leave() {
       window.clearInterval(presence);
       client.end(true);
@@ -668,6 +717,7 @@ async function startControllerRelay(
   onStatus: (status: RemoteStatus) => void,
   onCanvas: (payload: RemoteCanvasPayload) => void,
   onError: (message: string) => void,
+  onView: (view: RemoteView) => void,
 ): Promise<ControllerHandle> {
   const { connect } = await import('mqtt');
   const { key, channel } = await relaySession(code);
@@ -721,6 +771,7 @@ async function startControllerRelay(
         }
         if (envelope.t === 'state') onSnapshot(envelope.d);
         else if (envelope.t === 'canvas') onCanvas(envelope.d);
+        else if (envelope.t === 'view') onView(envelope.d);
         else if (envelope.t === 'err') onError(envelope.d.message);
       })
       .catch(() => undefined);
@@ -783,8 +834,8 @@ async function startControllerRelay(
 export type AudiencePoll = { id: string; question: string; options: string[]; open: boolean };
 
 export type AudienceState = {
-  poll: AudiencePoll | null;
-  votes: number[];
+  polls: AudiencePoll[];
+  votes: Record<string, number[]>;
   questions: Array<{ id: string; text: string; at: number }>;
   participants: number;
 };
@@ -806,6 +857,10 @@ export const AUDIENCE_MAX_QUESTION = 500;
 
 export const AUDIENCE_MAX_QUESTIONS = 200;
 
+export const AUDIENCE_MAX_POLLS = 20;
+
+export const AUDIENCE_MAX_OPTIONS = 12;
+
 export function audienceRoomId(code: string): string {
   return `slides-${code}-aud`;
 }
@@ -814,7 +869,7 @@ export type AudienceHostHandle = {
   ready: Promise<void>;
   close: () => void;
   publishState: (state: AudienceState) => void;
-  updatePoll: (poll: AudiencePoll | null) => void;
+  updatePolls: (polls: AudiencePoll[]) => void;
 };
 
 export type AudienceHandle = {
@@ -825,26 +880,55 @@ export type AudienceHandle = {
 };
 
 type AudienceStore = {
-  poll: AudiencePoll | null;
+  polls: AudiencePoll[];
   votes: Map<string, number>;
   questions: Array<{ id: string; text: string; at: number }>;
   seen: Map<string, number>;
 };
 
 function newAudienceStore(): AudienceStore {
-  return { poll: null, votes: new Map(), questions: [], seen: new Map() };
+  return { polls: [], votes: new Map(), questions: [], seen: new Map() };
+}
+
+function voteKey(pollId: string, from: string): string {
+  return `${pollId}::${from}`;
+}
+
+function pollIdFromVoteKey(key: string): string {
+  const at = key.indexOf('::');
+  return at >= 0 ? key.slice(0, at) : key;
+}
+
+function sanitizeAudiencePoll(raw: unknown): AudiencePoll | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const poll = raw as Partial<AudiencePoll>;
+  if (typeof poll.question !== 'string' || !Array.isArray(poll.options)) return null;
+  const options = poll.options
+    .filter((option) => typeof option === 'string' && option.trim().length > 0)
+    .slice(0, AUDIENCE_MAX_OPTIONS)
+    .map((option) => option.trim().slice(0, 120));
+  if (options.length < 2) return null;
+  return {
+    id: typeof poll.id === 'string' && poll.id ? poll.id : `poll-${Date.now().toString(36)}-${randomId()}`,
+    question: poll.question.slice(0, 300),
+    options,
+    open: !!poll.open,
+  };
 }
 
 function audienceSnapshot(store: AudienceStore): AudienceState {
-  const optionCount = store.poll ? store.poll.options.length : 0;
-  const votes = new Array<number>(optionCount).fill(0);
-  if (optionCount > 0) {
-    for (const choice of store.votes.values()) {
-      if (Number.isInteger(choice) && choice >= 0 && choice < optionCount) votes[choice] += 1;
+  const votes: Record<string, number[]> = {};
+  for (const poll of store.polls) {
+    const counts = new Array<number>(poll.options.length).fill(0);
+    const prefix = `${poll.id}::`;
+    for (const [key, choice] of store.votes) {
+      if (!key.startsWith(prefix)) continue;
+      if (Number.isInteger(choice) && choice >= 0 && choice < counts.length) counts[choice] += 1;
     }
+    votes[poll.id] = counts;
   }
   return {
-    poll: store.poll ? { ...store.poll, options: [...store.poll.options] } : null,
+    polls: store.polls.map((poll) => ({ ...poll, options: [...poll.options] })),
     votes,
     questions: store.questions.map((item) => ({ ...item })),
     participants: store.seen.size,
@@ -852,10 +936,10 @@ function audienceSnapshot(store: AudienceStore): AudienceState {
 }
 
 function audienceApplyVote(store: AudienceStore, from: string, pollId: string, choice: number): boolean {
-  if (!store.poll || !store.poll.open) return false;
-  if (store.poll.id !== pollId) return false;
-  if (!Number.isInteger(choice) || choice < 0 || choice >= store.poll.options.length) return false;
-  store.votes.set(from, choice);
+  const poll = store.polls.find((item) => item.id === pollId);
+  if (!poll || !poll.open) return false;
+  if (!Number.isInteger(choice) || choice < 0 || choice >= poll.options.length) return false;
+  store.votes.set(voteKey(poll.id, from), choice);
   return true;
 }
 
@@ -870,23 +954,20 @@ function audienceApplyQuestion(store: AudienceStore, from: string, text: string)
   return true;
 }
 
-function audienceSetPoll(store: AudienceStore, poll: AudiencePoll | null): void {
-  if (!poll || !store.poll || poll.id !== store.poll.id) store.votes.clear();
-  store.poll = poll
-    ? {
-        id: poll.id,
-        question: typeof poll.question === 'string' ? poll.question.slice(0, 300) : '',
-        options: poll.options
-          .filter((option) => typeof option === 'string' && option.trim().length > 0)
-          .slice(0, 6)
-          .map((option) => option.trim().slice(0, 120)),
-        open: !!poll.open,
-      }
-    : null;
+function audienceSetPolls(store: AudienceStore, polls: AudiencePoll[]): void {
+  const sanitized = (Array.isArray(polls) ? polls : [])
+    .map(sanitizeAudiencePoll)
+    .filter((poll): poll is AudiencePoll => !!poll)
+    .slice(0, AUDIENCE_MAX_POLLS);
+  const keep = new Set(sanitized.map((poll) => poll.id));
+  for (const key of [...store.votes.keys()]) {
+    if (!keep.has(pollIdFromVoteKey(key))) store.votes.delete(key);
+  }
+  store.polls = sanitized;
 }
 
 function audienceAdoptState(store: AudienceStore, next: AudienceState): void {
-  audienceSetPoll(store, next.poll ?? null);
+  audienceSetPolls(store, Array.isArray(next.polls) ? next.polls : []);
   if (Array.isArray(next.questions)) {
     store.questions = next.questions
       .filter((item) => item && typeof item.text === 'string')
@@ -997,8 +1078,8 @@ async function startAudienceHostLocal(
       emit();
       broadcast();
     },
-    updatePoll(poll) {
-      audienceSetPoll(store, poll);
+    updatePolls(polls) {
+      audienceSetPolls(store, polls);
       emit();
       broadcast();
     },
@@ -1114,8 +1195,8 @@ async function startAudienceHostRelay(
       emit();
       broadcast();
     },
-    updatePoll(poll) {
-      audienceSetPoll(store, poll);
+    updatePolls(polls) {
+      audienceSetPolls(store, polls);
       emit();
       broadcast();
     },

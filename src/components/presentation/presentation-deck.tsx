@@ -32,15 +32,21 @@ import {
   getRelayBrokerUrl,
   isLocalHost,
   isRelayBrokerCustom,
+  randomId,
   remoteUrl,
   setRelayBrokerUrl,
   startAudienceHost,
   startHost,
+  AUDIENCE_MAX_OPTIONS,
+  AUDIENCE_MAX_POLLS,
+  DEFAULT_REMOTE_CAPABILITIES,
+  normalizeRemoteCapabilities,
   type AudienceHostHandle,
   type AudiencePoll,
   type AudienceState,
   type HostHandle,
   type RemoteCanvasPayload,
+  type RemoteCapabilities,
   type RemoteCommand,
   type RemoteFilePayload,
   type RemoteLaser,
@@ -506,31 +512,76 @@ function loadCollabName(): string {
   return 'Convidado';
 }
 
-function loadAudiencePoll(): AudiencePoll | null {
+const REMOTE_CAPS_STORAGE = 'slides-remote-caps';
+
+function loadRemoteCaps(): RemoteCapabilities {
   try {
-    const raw = localStorage.getItem(AUDIENCE_POLL_STORAGE);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { poll?: unknown };
-    const poll = parsed && typeof parsed === 'object' ? (parsed as { poll?: AudiencePoll }).poll : null;
-    if (!poll || typeof poll !== 'object') return null;
-    if (typeof poll.question !== 'string' || !Array.isArray(poll.options)) return null;
-    const options = poll.options.filter((option) => typeof option === 'string' && option.trim().length > 0).slice(0, 6);
-    if (options.length < 2) return null;
-    return {
-      id: typeof poll.id === 'string' && poll.id ? poll.id : `poll-${Date.now().toString(36)}`,
-      question: poll.question.slice(0, 300),
-      options,
-      open: !!poll.open,
-    };
+    const raw = localStorage.getItem(REMOTE_CAPS_STORAGE);
+    if (!raw) return { ...DEFAULT_REMOTE_CAPABILITIES };
+    return normalizeRemoteCapabilities(JSON.parse(raw));
   } catch {
-    return null;
+    return { ...DEFAULT_REMOTE_CAPABILITIES };
   }
 }
 
-function saveAudiencePoll(poll: AudiencePoll | null): void {
+function saveRemoteCaps(caps: RemoteCapabilities): void {
   try {
-    if (!poll) localStorage.removeItem(AUDIENCE_POLL_STORAGE);
-    else localStorage.setItem(AUDIENCE_POLL_STORAGE, JSON.stringify({ poll }));
+    localStorage.setItem(REMOTE_CAPS_STORAGE, JSON.stringify(caps));
+  } catch {
+
+  }
+}
+
+const REMOTE_CAP_LABELS: Array<[keyof RemoteCapabilities, string]> = [
+  ['nav', 'Navegação (anterior / próximo)'],
+  ['laser', 'Laser'],
+  ['draw', 'Rabisco para desenhar'],
+  ['teleprompter', 'Teleprompter e notas'],
+  ['text', 'Enviar texto ou link'],
+  ['file', 'Enviar arquivo'],
+  ['video', 'Controle de vídeo'],
+  ['canvas', 'Visualizar quadro'],
+  ['auto', 'Avanço automático'],
+  ['fullscreen', 'Botão de tela cheia'],
+  ['close', 'Botão sair'],
+];
+
+function sanitizeStoredPoll(raw: unknown): AudiencePoll | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const poll = raw as Partial<AudiencePoll>;
+  if (typeof poll.question !== 'string' || !Array.isArray(poll.options)) return null;
+  const options = poll.options
+    .filter((option) => typeof option === 'string' && option.trim().length > 0)
+    .slice(0, AUDIENCE_MAX_OPTIONS)
+    .map((option) => option.trim().slice(0, 120));
+  if (options.length < 2) return null;
+  return {
+    id: typeof poll.id === 'string' && poll.id ? poll.id : `poll-${Date.now().toString(36)}-${randomId()}`,
+    question: poll.question.slice(0, 300),
+    options,
+    open: !!poll.open,
+  };
+}
+
+function loadAudiencePolls(): AudiencePoll[] {
+  try {
+    const raw = localStorage.getItem(AUDIENCE_POLL_STORAGE);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { polls?: unknown; poll?: unknown };
+    const list = Array.isArray(parsed?.polls) ? parsed.polls : parsed?.poll ? [parsed.poll] : [];
+    return list
+      .map(sanitizeStoredPoll)
+      .filter((poll): poll is AudiencePoll => !!poll)
+      .slice(0, AUDIENCE_MAX_POLLS);
+  } catch {
+    return [];
+  }
+}
+
+function saveAudiencePolls(polls: AudiencePoll[]): void {
+  try {
+    if (polls.length === 0) localStorage.removeItem(AUDIENCE_POLL_STORAGE);
+    else localStorage.setItem(AUDIENCE_POLL_STORAGE, JSON.stringify({ polls }));
   } catch {
 
   }
@@ -585,11 +636,14 @@ export default function PresentationDeck({
   const [audienceTab, setAudienceTab] = useState<'remote' | 'audience'>('remote');
   const [audienceCode, setAudienceCode] = useState('');
   const [audienceState, setAudienceState] = useState<AudienceState | null>(null);
-  const [audiencePoll, setAudiencePoll] = useState<AudiencePoll | null>(loadAudiencePoll);
+  const [audiencePolls, setAudiencePolls] = useState<AudiencePoll[]>(loadAudiencePolls);
   const [pollEditing, setPollEditing] = useState(false);
   const [pollEditingId, setPollEditingId] = useState<string | null>(null);
   const [pollDraftQuestion, setPollDraftQuestion] = useState('');
   const [pollDraftOptions, setPollDraftOptions] = useState<string[]>(['', '']);
+  const [remoteCaps, setRemoteCaps] = useState<RemoteCapabilities>(loadRemoteCaps);
+  const [remoteOptionsOpen, setRemoteOptionsOpen] = useState(false);
+  const [statusCollapsed, setStatusCollapsed] = useState(false);
   const [audienceCopied, setAudienceCopied] = useState(false);
   const [collab, setCollab] = useState<CollabState>(() => {
     const room = collabRoomFromSearch(window.location.search).toUpperCase();
@@ -635,7 +689,8 @@ export default function PresentationDeck({
   const seeded = useRef(deckCache.length > 0);
   const remoteHost = useRef<HostHandle | null>(null);
   const audienceHost = useRef<AudienceHostHandle | null>(null);
-  const audiencePollRef = useRef<AudiencePoll | null>(audiencePoll);
+  const audiencePollsRef = useRef<AudiencePoll[]>(audiencePolls);
+  const remoteCapsRef = useRef<RemoteCapabilities>(remoteCaps);
   const remoteCommand = useRef<(command: RemoteCommand) => void>(() => undefined);
   const remoteCanvas = useRef<() => void>(() => undefined);
   const canvasHandle = useRef<SlideCanvasHandle | null>(null);
@@ -652,9 +707,10 @@ export default function PresentationDeck({
     elapsedMs: number;
   }>({ items: [], index: 0, total: 0, auto: false, elapsedMs: 0 });
   const laserRef = useRef<HTMLDivElement | null>(null);
-  const remoteLaserRef = useRef<HTMLDivElement | null>(null);
+  const remoteLaserLayerRef = useRef<HTMLDivElement | null>(null);
+  const remoteLaserNodes = useRef<Map<string, HTMLDivElement>>(new Map());
+  const remoteLaserTimers = useRef<Map<string, number>>(new Map());
   const nextThumbRef = useRef<string | null>(null);
-  const remoteLaserTimer = useRef<number | null>(null);
   const remoteTextTimer = useRef<number | null>(null);
   const telestratorRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<RemoteStroke[]>([]);
@@ -664,7 +720,8 @@ export default function PresentationDeck({
   const collabNameRef = useRef(collabName);
 
   deckRef.current = deck;
-  audiencePollRef.current = audiencePoll;
+  audiencePollsRef.current = audiencePolls;
+  remoteCapsRef.current = remoteCaps;
   collabNameRef.current = collabName;
 
   const total = deck.length;
@@ -672,8 +729,7 @@ export default function PresentationDeck({
   const autoplay = prefs.auto && total > 1 ? prefs.interval : 0;
   const ready = total > 0 && mediaReady;
   const audienceQuestions = audienceState?.questions ?? [];
-  const audienceVotes = audienceState?.votes ?? [];
-  const audienceTotalVotes = audienceVotes.reduce((sum, value) => sum + value, 0);
+  const audienceVoteCounts = audienceState?.votes ?? {};
   const pollDraftReady =
     pollDraftQuestion.trim().length > 0 &&
     pollDraftOptions.filter((option) => option.trim().length > 0).length >= 2;
@@ -1042,6 +1098,10 @@ export default function PresentationDeck({
   }, []);
 
   useEffect(() => {
+    if (fullscreen) setStatusCollapsed(true);
+  }, [fullscreen]);
+
+  useEffect(() => {
     if (!exportOpen) return;
     const onPointerDown = (event: PointerEvent): void => {
       const menu = exportMenuRef.current;
@@ -1162,22 +1222,40 @@ export default function PresentationDeck({
   }, [index, deck]);
 
   const applyRemoteLaser = useCallback((laser: RemoteLaser): void => {
-    if (remoteLaserTimer.current !== null) window.clearTimeout(remoteLaserTimer.current);
-    const node = remoteLaserRef.current;
+    const layer = remoteLaserLayerRef.current;
+    if (!layer) return;
+    const id = laser.from || 'anon';
+    const timerKey = id;
+    const existingTimer = remoteLaserTimers.current.get(timerKey);
+    if (existingTimer !== undefined) {
+      window.clearTimeout(existingTimer);
+      remoteLaserTimers.current.delete(timerKey);
+    }
     if (!laser.on) {
+      const node = remoteLaserNodes.current.get(id);
       if (node) node.style.opacity = '0';
       return;
     }
-    if (node) {
-      node.style.left = `${clampUnit(laser.x) * 100}%`;
-      node.style.top = `${clampUnit(laser.y) * 100}%`;
-      node.style.opacity = '1';
+    let dot = remoteLaserNodes.current.get(id);
+    if (!dot) {
+      dot = document.createElement('div');
+      dot.className = 'pres-remote-laser';
+      dot.dataset.peer = id;
+      let hash = 0;
+      for (const char of id) hash = (hash * 31 + char.charCodeAt(0)) % 360;
+      dot.style.setProperty('--laser-hue', String(hash));
+      layer.appendChild(dot);
+      remoteLaserNodes.current.set(id, dot);
     }
-    remoteLaserTimer.current = window.setTimeout(() => {
-      remoteLaserTimer.current = null;
-      const dot = remoteLaserRef.current;
-      if (dot) dot.style.opacity = '0';
+    dot.style.left = `${clampUnit(laser.x) * 100}%`;
+    dot.style.top = `${clampUnit(laser.y) * 100}%`;
+    dot.style.opacity = '1';
+    const dotNode = dot;
+    const timer = window.setTimeout(() => {
+      remoteLaserTimers.current.delete(timerKey);
+      dotNode.style.opacity = '0';
     }, 2000);
+    remoteLaserTimers.current.set(timerKey, timer);
   }, []);
 
   const applyRemoteText = useCallback((payload: RemoteText): void => {
@@ -1448,6 +1526,10 @@ export default function PresentationDeck({
     canvasHandle.current?.apply(view);
   }, []);
 
+  const sendLocalCanvasView = useCallback((view: RemoteView): void => {
+    remoteHost.current?.sendView(view);
+  }, []);
+
   const registerCanvasHandle = useCallback((handle: SlideCanvasHandle | null): void => {
     canvasHandle.current = handle;
     if (handle && pendingView.current) handle.apply(pendingView.current);
@@ -1477,7 +1559,8 @@ export default function PresentationDeck({
     title: currentItem?.title ?? null,
     notes: currentItem?.caption ?? null,
     nextThumb: nextThumbRef.current,
-  }), [index, total, prefs.auto, currentItem, playerOpen, canvasOpen]);
+    caps: remoteCaps,
+  }), [index, total, prefs.auto, currentItem, playerOpen, canvasOpen, remoteCaps]);
 
   useEffect(() => {
     remoteHost.current?.update(buildRemoteSnapshot());
@@ -1490,7 +1573,9 @@ export default function PresentationDeck({
       remoteHost.current = null;
       audienceHost.current?.close();
       audienceHost.current = null;
-      if (remoteLaserTimer.current !== null) window.clearTimeout(remoteLaserTimer.current);
+      for (const timer of remoteLaserTimers.current.values()) window.clearTimeout(timer);
+      remoteLaserTimers.current.clear();
+      remoteLaserNodes.current.clear();
       if (remoteTextTimer.current !== null) window.clearTimeout(remoteTextTimer.current);
       if (remoteFileTimer.current !== null) window.clearTimeout(remoteFileTimer.current);
     };
@@ -1583,11 +1668,39 @@ export default function PresentationDeck({
     setRemoteOpen(false);
   }, []);
 
-  const commitAudiencePoll = useCallback((next: AudiencePoll | null): void => {
-    setAudiencePoll(next);
-    saveAudiencePoll(next);
-    audienceHost.current?.updatePoll(next);
+  const toggleRemoteCap = useCallback((key: keyof RemoteCapabilities): void => {
+    setRemoteCaps((current) => {
+      const next = { ...current, [key]: !current[key] };
+      saveRemoteCaps(next);
+      return next;
+    });
   }, []);
+
+  const resetRemoteCaps = useCallback((): void => {
+    const next = { ...DEFAULT_REMOTE_CAPABILITIES };
+    setRemoteCaps(next);
+    saveRemoteCaps(next);
+  }, []);
+
+  const commitAudiencePolls = useCallback((next: AudiencePoll[]): void => {
+    setAudiencePolls(next);
+    saveAudiencePolls(next);
+    audienceHost.current?.updatePolls(next);
+  }, []);
+
+  const updateAudiencePoll = useCallback(
+    (id: string, patch: Partial<AudiencePoll>): void => {
+      commitAudiencePolls(audiencePollsRef.current.map((poll) => (poll.id === id ? { ...poll, ...patch } : poll)));
+    },
+    [commitAudiencePolls],
+  );
+
+  const removeAudiencePoll = useCallback(
+    (id: string): void => {
+      commitAudiencePolls(audiencePollsRef.current.filter((poll) => poll.id !== id));
+    },
+    [commitAudiencePolls],
+  );
 
   const startAudienceChannel = useCallback(
     async (network: RemoteNetwork): Promise<void> => {
@@ -1616,7 +1729,7 @@ export default function PresentationDeck({
         });
         audienceHost.current = host;
         setAudienceActive(true);
-        host.updatePoll(audiencePollRef.current);
+        host.updatePolls(audiencePollsRef.current);
       } catch {
         setAudienceError('Não foi possível iniciar a plateia. Verifique a conexão.');
       }
@@ -1641,7 +1754,9 @@ export default function PresentationDeck({
 
   const beginPollDraft = useCallback((poll: AudiencePoll | null): void => {
     setPollDraftQuestion(poll?.question ?? '');
-    setPollDraftOptions(poll && poll.options.length >= 2 ? poll.options.slice(0, 6) : ['', '']);
+    setPollDraftOptions(
+      poll && poll.options.length >= 2 ? poll.options.slice(0, AUDIENCE_MAX_OPTIONS) : ['', ''],
+    );
     setPollEditingId(poll?.id ?? null);
     setPollEditing(true);
   }, []);
@@ -1651,15 +1766,20 @@ export default function PresentationDeck({
     const options = pollDraftOptions
       .map((option) => option.replace(/\s+/g, ' ').trim().slice(0, 120))
       .filter((option) => option.length > 0)
-      .slice(0, 6);
+      .slice(0, AUDIENCE_MAX_OPTIONS);
     if (!question || options.length < 2) return;
-    const existing = audiencePollRef.current;
-    const id = pollEditingId ?? `poll-${Date.now().toString(36)}`;
-    const open = pollEditingId && existing && existing.id === pollEditingId ? existing.open : false;
-    commitAudiencePoll({ id, question, options, open });
+    const current = audiencePollsRef.current;
+    const existing = pollEditingId ? current.find((poll) => poll.id === pollEditingId) : null;
+    const id = existing?.id ?? `poll-${Date.now().toString(36)}-${randomId()}`;
+    const open = existing ? existing.open : false;
+    const nextPoll: AudiencePoll = { id, question, options, open };
+    const next = existing
+      ? current.map((poll) => (poll.id === id ? nextPoll : poll))
+      : [...current, nextPoll].slice(-AUDIENCE_MAX_POLLS);
+    commitAudiencePolls(next);
     setPollEditing(false);
     setPollEditingId(null);
-  }, [commitAudiencePoll, pollDraftOptions, pollDraftQuestion, pollEditingId]);
+  }, [commitAudiencePolls, pollDraftOptions, pollDraftQuestion, pollEditingId]);
 
   const removeAudienceQuestion = useCallback((id: string): void => {
     const host = audienceHost.current;
@@ -2530,6 +2650,7 @@ export default function PresentationDeck({
             disabled={total === 0}
           >
             {ICON_QR}
+            {remotePeers > 0 ? <span className="presentation-icon-badge">{remotePeers}</span> : null}
           </button>
           <button
             type="button"
@@ -2843,48 +2964,71 @@ export default function PresentationDeck({
         ) : null}
 
         {ready && !restoring && total > 0 ? (
-          <div className="presentation-status" aria-live="off">
+          statusCollapsed ? (
             <button
               type="button"
-              className={'presentation-timer-toggle' + (timerRunning ? ' is-running' : '')}
-              onClick={toggleTimer}
-              title={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
-              aria-label={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
-              aria-pressed={timerRunning}
-            >
-              {timerRunning ? ICON_PAUSE : ICON_PLAY}
-            </button>
-            <button
-              type="button"
-              className={'presentation-status-timer' + (countdownOver ? ' is-over' : '') + (timerRunning ? '' : ' is-paused')}
-              onClick={cycleCountdown}
-              title={timerTitle}
-              aria-label={timerTitle}
+              className={'presentation-status-collapsed' + (countdownOver ? ' is-over' : '')}
+              onClick={() => setStatusCollapsed(false)}
+              title="Mostrar cronômetro e progresso"
+              aria-label="Mostrar cronômetro e progresso"
             >
               {ICON_CLOCK}
-              {timerLabel}
+              <span>{timerLabel}</span>
+              <b>{index + 1}/{total}</b>
             </button>
-            {elapsedMs > 0 ? (
+          ) : (
+            <div className="presentation-status" aria-live="off">
               <button
                 type="button"
-                className="presentation-timer-reset"
-                onClick={resetTimer}
-                title="Zerar cronômetro"
-                aria-label="Zerar cronômetro"
+                className={'presentation-timer-toggle' + (timerRunning ? ' is-running' : '')}
+                onClick={toggleTimer}
+                title={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+                aria-label={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+                aria-pressed={timerRunning}
               >
-                {ICON_RESET}
+                {timerRunning ? ICON_PAUSE : ICON_PLAY}
               </button>
-            ) : null}
-            <div className="presentation-progress" aria-hidden="true">
-              <span className="presentation-progress-fill" style={{ width: `${progress}%` }} />
+              <button
+                type="button"
+                className={'presentation-status-timer' + (countdownOver ? ' is-over' : '') + (timerRunning ? '' : ' is-paused')}
+                onClick={cycleCountdown}
+                title={timerTitle}
+                aria-label={timerTitle}
+              >
+                {ICON_CLOCK}
+                {timerLabel}
+              </button>
+              {elapsedMs > 0 ? (
+                <button
+                  type="button"
+                  className="presentation-timer-reset"
+                  onClick={resetTimer}
+                  title="Zerar cronômetro"
+                  aria-label="Zerar cronômetro"
+                >
+                  {ICON_RESET}
+                </button>
+              ) : null}
+              <div className="presentation-progress" aria-hidden="true">
+                <span className="presentation-progress-fill" style={{ width: `${progress}%` }} />
+              </div>
+              <span className="presentation-status-count">
+                {index + 1} / {total}
+              </span>
+              {currentItem?.title ? (
+                <span className="presentation-status-title">{currentItem.title}</span>
+              ) : null}
+              <button
+                type="button"
+                className="presentation-status-collapse"
+                onClick={() => setStatusCollapsed(true)}
+                title="Minimizar cronômetro"
+                aria-label="Minimizar cronômetro"
+              >
+                −
+              </button>
             </div>
-            <span className="presentation-status-count">
-              {index + 1} / {total}
-            </span>
-            {currentItem?.title ? (
-              <span className="presentation-status-title">{currentItem.title}</span>
-            ) : null}
-          </div>
+          )
         ) : null}
 
         {overlayMode ? (
@@ -2900,7 +3044,7 @@ export default function PresentationDeck({
 
         <canvas ref={telestratorRef} className="pres-telestrator" aria-hidden="true" />
 
-        <div ref={remoteLaserRef} className="pres-remote-laser" aria-hidden="true" />
+        <div ref={remoteLaserLayerRef} className="pres-remote-laser-layer" aria-hidden="true" />
 
         {remoteFileNotice ? (
           <div
@@ -3413,13 +3557,40 @@ export default function PresentationDeck({
                     ) : null}
                   </div>
                 ) : null}
-                <div className="presentation-remote-qr">
+                <button
+                  type="button"
+                  className={'presentation-remote-qr' + (remoteOptionsOpen ? ' is-editing' : '')}
+                  onClick={() => setRemoteOptionsOpen((open) => !open)}
+                  aria-expanded={remoteOptionsOpen}
+                  title="Toque para escolher o que aparece no controle"
+                >
                   {remoteQr ? (
                     <div dangerouslySetInnerHTML={{ __html: remoteQr }} />
                   ) : (
                     <span className="presentation-remote-spinner" aria-hidden="true" />
                   )}
-                </div>
+                  <span className="presentation-remote-qr-hint">
+                    {remoteOptionsOpen ? 'Ocultar opções do controle' : 'Toque no QR para personalizar o controle'}
+                  </span>
+                </button>
+                {remoteOptionsOpen ? (
+                  <div className="presentation-remote-caps" role="group" aria-label="Opções exibidas no controle">
+                    <p className="presentation-remote-caps-title">O que aparece no celular</p>
+                    {REMOTE_CAP_LABELS.map(([key, label]) => (
+                      <label className="presentation-remote-cap" key={key}>
+                        <input
+                          type="checkbox"
+                          checked={remoteCaps[key]}
+                          onChange={() => toggleRemoteCap(key)}
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                    <button type="button" className="relay-btn" onClick={resetRemoteCaps}>
+                      Mostrar tudo
+                    </button>
+                  </div>
+                ) : null}
                 <p className="presentation-remote-code">
                   Código <b>{remoteCode}</b>
                 </p>
@@ -3545,57 +3716,74 @@ export default function PresentationDeck({
 
             <section className="pol-section">
               <div className="pol-section-head">
-                <h3>Enquete atual</h3>
-                {audiencePoll ? (
-                  <span className="pol-badge" data-open={audiencePoll.open}>
-                    {audiencePoll.open ? 'Votação aberta' : 'Votação fechada'}
-                  </span>
+                <h3>Enquetes ({audiencePolls.length})</h3>
+                {audiencePolls.length > 0 ? (
+                  <span className="pol-count-badge">{audiencePolls.filter((poll) => poll.open).length} abertas</span>
                 ) : null}
               </div>
-              {audiencePoll ? (
-                <>
-                  <p className="pol-question">{audiencePoll.question}</p>
-                  <ul className="pol-results">
-                    {audiencePoll.options.map((option, position) => {
-                      const count = audienceVotes[position] ?? 0;
-                      const percent = audienceTotalVotes > 0 ? Math.round((count / audienceTotalVotes) * 100) : 0;
-                      return (
-                        <li className="pol-result" key={`${audiencePoll.id}-${position}`}>
-                          <div className="pol-result-top">
-                            <span className="pol-result-label">{option}</span>
-                            <span className="pol-result-count">{percent}% · {count}</span>
-                          </div>
-                          <div className="pol-bar" aria-hidden="true">
-                            <span style={{ width: `${percent}%` }} />
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="pol-total">{audienceTotalVotes} {audienceTotalVotes === 1 ? 'voto' : 'votos'}</p>
-                  <div className="pol-actions">
-                    <button
-                      type="button"
-                      className="pol-primary"
-                      onClick={() => commitAudiencePoll({ ...audiencePoll, open: !audiencePoll.open })}
-                    >
-                      {audiencePoll.open ? 'Fechar votação' : 'Abrir votação'}
-                    </button>
-                    <button type="button" onClick={() => beginPollDraft(audiencePoll)}>
-                      Editar enquete
-                    </button>
-                    <button type="button" className="pol-danger" onClick={() => commitAudiencePoll(null)}>
-                      Encerrar enquete
-                    </button>
-                  </div>
-                </>
-              ) : (
+              {audiencePolls.length === 0 ? (
                 <p className="pol-empty">Nenhuma enquete ativa.</p>
+              ) : (
+                <ul className="pol-poll-list">
+                  {audiencePolls.map((poll) => {
+                    const votes = audienceVoteCounts[poll.id] ?? [];
+                    const totalVotes = votes.reduce((sum, value) => sum + value, 0);
+                    return (
+                      <li className="pol-poll" key={poll.id}>
+                        <div className="pol-poll-head">
+                          <span className="pol-badge" data-open={poll.open}>
+                            {poll.open ? 'Votação aberta' : 'Votação fechada'}
+                          </span>
+                          <button
+                            type="button"
+                            className="pol-remove-question"
+                            onClick={() => removeAudiencePoll(poll.id)}
+                            aria-label="Remover enquete"
+                            title="Remover enquete"
+                          >
+                            ×
+                          </button>
+                        </div>
+                        <p className="pol-question">{poll.question}</p>
+                        <ul className="pol-results">
+                          {poll.options.map((option, position) => {
+                            const count = votes[position] ?? 0;
+                            const percent = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                            return (
+                              <li className="pol-result" key={`${poll.id}-${position}`}>
+                                <div className="pol-result-top">
+                                  <span className="pol-result-label">{option}</span>
+                                  <span className="pol-result-count">{percent}% · {count}</span>
+                                </div>
+                                <div className="pol-bar" aria-hidden="true">
+                                  <span style={{ width: `${percent}%` }} />
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                        <p className="pol-total">{totalVotes} {totalVotes === 1 ? 'voto' : 'votos'}</p>
+                        <div className="pol-actions">
+                          <button
+                            type="button"
+                            className="pol-primary"
+                            onClick={() => updateAudiencePoll(poll.id, { open: !poll.open })}
+                          >
+                            {poll.open ? 'Fechar votação' : 'Abrir votação'}
+                          </button>
+                          <button type="button" onClick={() => beginPollDraft(poll)}>
+                            Editar enquete
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
               )}
 
               {!pollEditing ? (
                 <button type="button" className="pol-create" onClick={() => beginPollDraft(null)}>
-                  Criar enquete
+                  Criar nova enquete
                 </button>
               ) : (
                 <form
@@ -3605,7 +3793,9 @@ export default function PresentationDeck({
                     savePollDraft();
                   }}
                 >
-                  <label className="pol-field-label" htmlFor="pol-question-input">Pergunta</label>
+                  <label className="pol-field-label" htmlFor="pol-question-input">
+                    {pollEditingId ? 'Editar pergunta' : 'Nova pergunta'}
+                  </label>
                   <input
                     id="pol-question-input"
                     className="pol-field"
@@ -3616,8 +3806,8 @@ export default function PresentationDeck({
                     onChange={(event) => setPollDraftQuestion(event.target.value)}
                   />
                   <div className="pol-options-head">
-                    <span className="pol-field-label">Opções (2 a 6)</span>
-                    {pollDraftOptions.length < 6 ? (
+                    <span className="pol-field-label">Opções (2 a {AUDIENCE_MAX_OPTIONS})</span>
+                    {pollDraftOptions.length < AUDIENCE_MAX_OPTIONS ? (
                       <button
                         type="button"
                         className="pol-add-option"
@@ -3660,7 +3850,7 @@ export default function PresentationDeck({
                   ))}
                   <div className="pol-actions">
                     <button type="submit" className="pol-primary" disabled={!pollDraftReady}>
-                      Salvar enquete
+                      {pollEditingId ? 'Salvar alterações' : 'Criar enquete'}
                     </button>
                     <button
                       type="button"
@@ -3761,6 +3951,7 @@ export default function PresentationDeck({
             title={currentItem?.title}
             onClose={() => setCanvasOpen(false)}
             onHandle={registerCanvasHandle}
+            onLocalView={sendLocalCanvasView}
           />
         </Suspense>
       ) : null}

@@ -9,6 +9,8 @@ import {
   type RemoteSnapshot,
   type RemoteStatus,
   type RemoteStroke,
+  type RemoteView,
+  DEFAULT_REMOTE_CAPABILITIES,
   base64Bytes,
   remoteFileLimit,
 } from './slide-remote';
@@ -102,6 +104,7 @@ export default function RemoteControl({
   const [status, setStatus] = useState<RemoteStatus>('connecting');
   const [snapshot, setSnapshot] = useState<RemoteSnapshot | null>(null);
   const [canvasData, setCanvasData] = useState<RemoteCanvasPayload | null>(null);
+  const [remoteView, setRemoteView] = useState<RemoteView | null>(null);
   const handleRef = useRef<ControllerHandle | null>(null);
   const swipe = useRef({ x: 0, y: 0, active: false });
   const padRef = useRef<HTMLDivElement | null>(null);
@@ -143,6 +146,9 @@ export default function RemoteControl({
       (message) => {
         if (alive) setFileError(message);
       },
+      (view) => {
+        if (alive) setRemoteView(view);
+      },
     )
       .then((handle) => {
         if (alive) handleRef.current = handle;
@@ -166,6 +172,7 @@ export default function RemoteControl({
   
   useEffect(() => {
     setCanvasData(null);
+    setRemoteView(null);
   }, [currentIndex]);
 
   const openCanvas = useCallback(() => {
@@ -186,6 +193,7 @@ export default function RemoteControl({
   const videoOpen = snapshot?.videoOpen ?? false;
   const hasCanvas = snapshot?.canvas ?? false;
   const canvasOpen = snapshot?.canvasOpen ?? false;
+  const caps = snapshot?.caps ?? DEFAULT_REMOTE_CAPABILITIES;
   const progress = total > 0 ? ((index + 1) / total) * 100 : 0;
 
   const onPointerDown = (event: ReactPointerEvent): void => {
@@ -200,6 +208,7 @@ export default function RemoteControl({
     }
     if (!swipe.current.active) return;
     swipe.current.active = false;
+    if (!caps.nav) return;
     const dx = event.clientX - swipe.current.x;
     const dy = event.clientY - swipe.current.y;
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy)) return;
@@ -439,41 +448,47 @@ export default function RemoteControl({
       </div>
 
       <div className="slide-remote-tools">
-        <button
-          type="button"
-          className={'slide-remote-notes-toggle' + (notesOpen ? ' is-on' : '')}
-          onClick={() => setNotesOpen((open) => !open)}
-          aria-expanded={notesOpen}
-          aria-controls="slide-remote-notes"
-        >
-          {ICON_NOTES}
-          <span>Teleprompter</span>
-        </button>
-        <button
-          type="button"
-          className={'slide-remote-notes-toggle tl-toggle' + (drawMode ? ' is-on' : '')}
-          onClick={toggleDrawMode}
-          aria-pressed={drawMode}
-          aria-controls="tl-panel"
-        >
-          {ICON_PEN}
-          <span>Rabisco</span>
-        </button>
-        <div className="slide-remote-next" aria-label="Miniatura do próximo slide">
-          <span className="slide-remote-next-label">Próximo</span>
-          {snapshot?.nextThumb ? (
-            <img
-              className="slide-remote-next-img"
-              src={snapshot.nextThumb}
-              alt="Miniatura do próximo slide"
-            />
-          ) : (
-            <span className="slide-remote-next-empty" aria-hidden="true">—</span>
-          )}
-        </div>
+        {caps.teleprompter ? (
+          <button
+            type="button"
+            className={'slide-remote-notes-toggle' + (notesOpen ? ' is-on' : '')}
+            onClick={() => setNotesOpen((open) => !open)}
+            aria-expanded={notesOpen}
+            aria-controls="slide-remote-notes"
+          >
+            {ICON_NOTES}
+            <span>Teleprompter</span>
+          </button>
+        ) : null}
+        {caps.draw ? (
+          <button
+            type="button"
+            className={'slide-remote-notes-toggle tl-toggle' + (drawMode ? ' is-on' : '')}
+            onClick={toggleDrawMode}
+            aria-pressed={drawMode}
+            aria-controls="tl-panel"
+          >
+            {ICON_PEN}
+            <span>Rabisco</span>
+          </button>
+        ) : null}
+        {caps.nav ? (
+          <div className="slide-remote-next" aria-label="Miniatura do próximo slide">
+            <span className="slide-remote-next-label">Próximo</span>
+            {snapshot?.nextThumb ? (
+              <img
+                className="slide-remote-next-img"
+                src={snapshot.nextThumb}
+                alt="Miniatura do próximo slide"
+              />
+            ) : (
+              <span className="slide-remote-next-empty" aria-hidden="true">—</span>
+            )}
+          </div>
+        ) : null}
       </div>
 
-      {notesOpen ? (
+      {caps.teleprompter && notesOpen ? (
         <section id="slide-remote-notes" className="slide-remote-notes" aria-label="Teleprompter">
           <p className="slide-remote-notes-title">{snapshot?.title ?? 'Sem título'}</p>
           <div className="slide-remote-notes-body">
@@ -490,15 +505,19 @@ export default function RemoteControl({
           swipe.current.active = false;
         }}
       >
-        <button type="button" className="slide-remote-nav" onClick={() => send('prev')} aria-label="Slide anterior">
-          {ICON_PREV}
-          <span>Anterior</span>
-        </button>
-        <button type="button" className="slide-remote-nav" onClick={() => send('next')} aria-label="Próximo slide">
-          {ICON_NEXT}
-          <span>Próximo</span>
-        </button>
-        {drawMode ? (
+        {caps.nav ? (
+          <>
+            <button type="button" className="slide-remote-nav" onClick={() => send('prev')} aria-label="Slide anterior">
+              {ICON_PREV}
+              <span>Anterior</span>
+            </button>
+            <button type="button" className="slide-remote-nav" onClick={() => send('next')} aria-label="Próximo slide">
+              {ICON_NEXT}
+              <span>Próximo</span>
+            </button>
+          </>
+        ) : null}
+        {caps.draw && drawMode ? (
           <canvas
             ref={surfaceRef}
             className="tl-surface"
@@ -513,7 +532,7 @@ export default function RemoteControl({
         ) : null}
       </main>
 
-      {drawMode ? (
+      {caps.draw && drawMode ? (
         <div id="tl-panel" className="tl-panel" role="group" aria-label="Ferramentas do rabisco">
           <div className="tl-colors" role="group" aria-label="Cor do rabisco">
             {DRAW_COLORS.map((color) => (
@@ -548,66 +567,72 @@ export default function RemoteControl({
         </div>
       ) : null}
 
-      <div className="slide-remote-laser">
-        <div
-          ref={padRef}
-          className={'slide-remote-pad' + (laserOn ? ' is-active' : '')}
-          role="application"
-          aria-label="Laser: arraste o dedo para mover o ponto no computador"
-          onPointerDown={startLaser}
-          onPointerMove={moveLaser}
-          onPointerUp={stopLaser}
-          onPointerCancel={stopLaser}
-          onPointerLeave={stopLaser}
-          onLostPointerCapture={stopLaser}
-        >
-          <span className="slide-remote-pad-label">{laserOn ? 'Laser ativo' : 'Laser · arraste aqui'}</span>
-          {laserPoint ? (
-            <span
-              className="slide-remote-pad-dot"
-              aria-hidden="true"
-              style={{ left: `${laserPoint.x * 100}%`, top: `${laserPoint.y * 100}%` }}
-            />
+      {caps.laser ? (
+        <div className="slide-remote-laser">
+          <div
+            ref={padRef}
+            className={'slide-remote-pad' + (laserOn ? ' is-active' : '')}
+            role="application"
+            aria-label="Laser: arraste o dedo para mover o ponto no computador"
+            onPointerDown={startLaser}
+            onPointerMove={moveLaser}
+            onPointerUp={stopLaser}
+            onPointerCancel={stopLaser}
+            onPointerLeave={stopLaser}
+            onLostPointerCapture={stopLaser}
+          >
+            <span className="slide-remote-pad-label">{laserOn ? 'Laser ativo' : 'Laser · arraste aqui'}</span>
+            {laserPoint ? (
+              <span
+                className="slide-remote-pad-dot"
+                aria-hidden="true"
+                style={{ left: `${laserPoint.x * 100}%`, top: `${laserPoint.y * 100}%` }}
+              />
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {caps.text ? (
+        <div className="slide-remote-share">
+          <button
+            type="button"
+            className={'slide-remote-share-btn' + (textOpen ? ' is-on' : '')}
+            onClick={() => setTextOpen((open) => !open)}
+            aria-expanded={textOpen}
+          >
+            {ICON_SEND}
+            <span>Enviar texto ou link</span>
+          </button>
+          {textSent ? <span className="slide-remote-share-ok" role="status">Enviado para o computador</span> : null}
+        </div>
+      ) : null}
+
+      {caps.file ? (
+        <div className="rf-row">
+          <button type="button" className="rf-btn" onClick={pickFile}>
+            {ICON_FILE}
+            <span>Enviar arquivo</span>
+          </button>
+          <input ref={fileInputRef} type="file" hidden onChange={sendFileToDesktop} />
+          {fileStatus ? (
+            <span className="rf-meta" role="status">
+              {fileStatus.name} · {formatBytes(fileStatus.size)}
+            </span>
+          ) : (
+            <span className="rf-hint">Máx. {formatBytes(remoteFileLimit(network))}</span>
+          )}
+          {fileError ? (
+            <span className="rf-error" role="alert">
+              {fileError}
+            </span>
           ) : null}
         </div>
-      </div>
+      ) : null}
 
-      <div className="slide-remote-share">
-        <button
-          type="button"
-          className={'slide-remote-share-btn' + (textOpen ? ' is-on' : '')}
-          onClick={() => setTextOpen((open) => !open)}
-          aria-expanded={textOpen}
-        >
-          {ICON_SEND}
-          <span>Enviar texto ou link</span>
-        </button>
-        {textSent ? <span className="slide-remote-share-ok" role="status">Enviado para o computador</span> : null}
-      </div>
-
-      <div className="rf-row">
-        <button type="button" className="rf-btn" onClick={pickFile}>
-          {ICON_FILE}
-          <span>Enviar arquivo</span>
-        </button>
-        <input ref={fileInputRef} type="file" hidden onChange={sendFileToDesktop} />
-        {fileStatus ? (
-          <span className="rf-meta" role="status">
-            {fileStatus.name} · {formatBytes(fileStatus.size)}
-          </span>
-        ) : (
-          <span className="rf-hint">Máx. {formatBytes(remoteFileLimit(network))}</span>
-        )}
-        {fileError ? (
-          <span className="rf-error" role="alert">
-            {fileError}
-          </span>
-        ) : null}
-      </div>
-
-      {hasVideo || hasCanvas ? (
-        <div className={'slide-remote-actions' + (hasVideo && hasCanvas ? ' two' : '')}>
-          {hasVideo ? (
+      {(hasVideo && caps.video) || (hasCanvas && caps.canvas) ? (
+        <div className={'slide-remote-actions' + (hasVideo && caps.video && hasCanvas && caps.canvas ? ' two' : '')}>
+          {hasVideo && caps.video ? (
             <button
               type="button"
               className={'slide-remote-action' + (videoOpen ? ' is-on' : '')}
@@ -618,7 +643,7 @@ export default function RemoteControl({
               <span>{videoOpen ? 'Fechar vídeo' : 'Assistir vídeo'}</span>
             </button>
           ) : null}
-          {hasCanvas ? (
+          {hasCanvas && caps.canvas ? (
             <button
               type="button"
               className={'slide-remote-action' + (canvasOpen ? ' is-on' : '')}
@@ -633,16 +658,18 @@ export default function RemoteControl({
       ) : null}
 
       <footer className="slide-remote-foot">
-        <button type="button" onClick={() => send('first')}>Início</button>
-        <button type="button" className={auto ? 'is-on' : ''} onClick={() => send(auto ? 'auto-off' : 'auto-on')}>
-          Auto
-        </button>
-        <button type="button" onClick={() => send('fullscreen')}>Tela</button>
-        <button type="button" onClick={() => send('last')}>Fim</button>
-        <button type="button" className="is-danger" onClick={() => send('close')}>Sair</button>
+        {caps.nav ? <button type="button" onClick={() => send('first')}>Início</button> : null}
+        {caps.auto ? (
+          <button type="button" className={auto ? 'is-on' : ''} onClick={() => send(auto ? 'auto-off' : 'auto-on')}>
+            Auto
+          </button>
+        ) : null}
+        {caps.fullscreen ? <button type="button" onClick={() => send('fullscreen')}>Tela</button> : null}
+        {caps.nav ? <button type="button" onClick={() => send('last')}>Fim</button> : null}
+        {caps.close ? <button type="button" className="is-danger" onClick={() => send('close')}>Sair</button> : null}
       </footer>
 
-      {textOpen ? (
+      {caps.text && textOpen ? (
         <div className="slide-remote-textpanel" role="dialog" aria-label="Enviar texto para o computador">
           <label className="slide-remote-textpanel-label" htmlFor="slide-remote-text-input">
             Cole um texto ou link para copiar no computador
@@ -683,6 +710,7 @@ export default function RemoteControl({
         <Suspense fallback={null}>
           <RemoteCanvas
             payload={canvasData}
+            remoteView={remoteView}
             onClose={() => send('canvas-close')}
             onViewChange={(view) => handleRef.current?.sendView(view)}
           />

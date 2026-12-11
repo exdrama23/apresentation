@@ -18,7 +18,7 @@ const STATUS_LABEL: Record<AudienceStatus, string> = {
 export default function AudienceView({ code, network }: AudienceViewProps) {
   const [status, setStatus] = useState<AudienceStatus>('connecting');
   const [state, setState] = useState<AudienceState | null>(null);
-  const [choice, setChoice] = useState<{ pollId: string; choice: number } | null>(null);
+  const [choices, setChoices] = useState<Record<string, number>>({});
   const [draft, setDraft] = useState('');
   const [asked, setAsked] = useState(false);
   const handleRef = useRef<AudienceHandle | null>(null);
@@ -52,16 +52,15 @@ export default function AudienceView({ code, network }: AudienceViewProps) {
     };
   }, [code, network]);
 
-  const poll = state?.poll ?? null;
-  const votes = state?.votes ?? [];
-  const totalVotes = votes.reduce((sum, value) => sum + value, 0);
+  const polls = state?.polls ?? [];
+  const votesByPoll = state?.votes ?? {};
   const participants = state?.participants ?? 0;
-  const myChoice = poll && choice && choice.pollId === poll.id ? choice.choice : null;
 
-  const vote = (index: number): void => {
+  const vote = (pollId: string, index: number): void => {
+    const poll = polls.find((item) => item.id === pollId);
     if (!poll || !poll.open) return;
-    setChoice({ pollId: poll.id, choice: index });
-    handleRef.current?.vote(poll.id, index);
+    setChoices((current) => ({ ...current, [pollId]: index }));
+    handleRef.current?.vote(pollId, index);
   };
 
   const submitQuestion = (event: FormEvent<HTMLFormElement>): void => {
@@ -95,43 +94,52 @@ export default function AudienceView({ code, network }: AudienceViewProps) {
       </header>
 
       <section className="aud-card" aria-live="polite">
-        <h2 className="aud-card-title">Enquete</h2>
-        {!poll ? (
+        <h2 className="aud-card-title">Enquetes</h2>
+        {polls.length === 0 ? (
           <p className="aud-wait">Aguarde o palestrante criar uma enquete.</p>
         ) : (
-          <>
-            <p className="aud-question">{poll.question}</p>
-            {!poll.open ? <p className="aud-note">Votação encerrada.</p> : null}
-            <div className="aud-options" role="group" aria-label="Opções da enquete">
-              {poll.options.map((option, index) => {
-                const count = votes[index] ?? 0;
-                const percent = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
-                const selected = myChoice === index;
-                return (
-                  <button
-                    key={`${poll.id}-${index}`}
-                    type="button"
-                    className={'aud-option' + (selected ? ' is-selected' : '')}
-                    onClick={() => vote(index)}
-                    disabled={!poll.open}
-                    aria-pressed={selected}
-                  >
-                    <span className="aud-option-main">
-                      <span className="aud-option-label">{option}</span>
-                      <span className="aud-option-count">{percent}% · {count}</span>
-                    </span>
-                    <span className="aud-option-bar" aria-hidden="true">
-                      <span style={{ width: `${percent}%` }} />
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-            {myChoice !== null ? (
-              <p className="aud-feedback" role="status">Voto registrado. Você pode trocar até o encerramento.</p>
-            ) : null}
-            <p className="aud-total">{totalVotes} {totalVotes === 1 ? 'voto' : 'votos'}</p>
-          </>
+          <div className="aud-polls">
+            {polls.map((poll) => {
+              const votes = votesByPoll[poll.id] ?? [];
+              const totalVotes = votes.reduce((sum, value) => sum + value, 0);
+              const myChoice = choices[poll.id] ?? null;
+              return (
+                <article className="aud-poll" key={poll.id}>
+                  <p className="aud-question">{poll.question}</p>
+                  {!poll.open ? <p className="aud-note">Votação encerrada.</p> : null}
+                  <div className="aud-options" role="group" aria-label={`Opções da enquete: ${poll.question}`}>
+                    {poll.options.map((option, index) => {
+                      const count = votes[index] ?? 0;
+                      const percent = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+                      const selected = myChoice === index;
+                      return (
+                        <button
+                          key={`${poll.id}-${index}`}
+                          type="button"
+                          className={'aud-option' + (selected ? ' is-selected' : '')}
+                          onClick={() => vote(poll.id, index)}
+                          disabled={!poll.open}
+                          aria-pressed={selected}
+                        >
+                          <span className="aud-option-main">
+                            <span className="aud-option-label">{option}</span>
+                            <span className="aud-option-count">{percent}% · {count}</span>
+                          </span>
+                          <span className="aud-option-bar" aria-hidden="true">
+                            <span style={{ width: `${percent}%` }} />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {myChoice !== null ? (
+                    <p className="aud-feedback" role="status">Voto registrado. Você pode trocar até o encerramento.</p>
+                  ) : null}
+                  <p className="aud-total">{totalVotes} {totalVotes === 1 ? 'voto' : 'votos'}</p>
+                </article>
+              );
+            })}
+          </div>
         )}
       </section>
 

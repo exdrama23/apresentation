@@ -313,3 +313,21 @@ body.aud-body {
     margin: 0 auto;
   }
 }
+
+.aud-polls {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.aud-poll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.aud-poll + .aud-poll {
+  padding-top: 18px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+}
