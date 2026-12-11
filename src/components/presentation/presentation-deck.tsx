@@ -32,8 +32,11 @@ import '@/components/presentation/presenter.css';
 
 const SlideCanvas = lazy(() => import('@/components/presentation/slide-canvas'));
 import type { SlideCanvasHandle } from '@/components/presentation/slide-canvas';
+import type { RevealDeckHandle } from '@/components/presentation/reveal-deck';
 
 const Whiteboard = lazy(() => import('@/components/presentation/whiteboard'));
+
+const RevealDeck = lazy(() => import('@/components/presentation/reveal-deck'));
 
 export type PresentationDeckProps = {
   items: PaperCurlItem[];
@@ -184,6 +187,14 @@ const ICON_WHITEBOARD = (
   </svg>
 );
 
+const ICON_CODE = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m8 6-6 6 6 6" />
+    <path d="m16 6 6 6-6 6" />
+    <path d="m13 3-2 18" />
+  </svg>
+);
+
 const ICON_QR = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -213,6 +224,7 @@ export default function PresentationDeck({
   const [playerOpen, setPlayerOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
+  const [revealOpen, setRevealOpen] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [remoteOpen, setRemoteOpen] = useState(false);
@@ -237,6 +249,7 @@ export default function PresentationDeck({
   const remoteCommand = useRef<(command: RemoteCommand) => void>(() => undefined);
   const remoteCanvas = useRef<() => void>(() => undefined);
   const canvasHandle = useRef<SlideCanvasHandle | null>(null);
+  const revealHandle = useRef<RevealDeckHandle | null>(null);
   const pendingView = useRef<RemoteView | null>(null);
   const startedAt = useRef<number>(Date.now());
   const presenterChannel = useRef<BroadcastChannel | null>(null);
@@ -470,6 +483,24 @@ export default function PresentationDeck({
 
   const applyRemoteCommand = useCallback(
     (command: RemoteCommand): void => {
+      if (revealOpen) {
+        switch (command) {
+          case 'next':
+            revealHandle.current?.next();
+            return;
+          case 'prev':
+            revealHandle.current?.prev();
+            return;
+          case 'first':
+            revealHandle.current?.first();
+            return;
+          case 'last':
+            revealHandle.current?.last();
+            return;
+          default:
+            break;
+        }
+      }
       switch (command) {
         case 'next':
           if (total > 1) setIndex((current) => (current + 1) % total);
@@ -517,7 +548,7 @@ export default function PresentationDeck({
           return;
       }
     },
-    [total, currentItem, enterFullscreen, exitFullscreen, onClose],
+    [total, currentItem, enterFullscreen, exitFullscreen, onClose, revealOpen],
   );
 
   useEffect(() => {
@@ -547,6 +578,10 @@ export default function PresentationDeck({
   const registerCanvasHandle = useCallback((handle: SlideCanvasHandle | null): void => {
     canvasHandle.current = handle;
     if (handle && pendingView.current) handle.apply(pendingView.current);
+  }, []);
+
+  const registerRevealHandle = useCallback((handle: RevealDeckHandle | null): void => {
+    revealHandle.current = handle;
   }, []);
 
   const remoteView = useRef(applyRemoteView);
@@ -647,8 +682,8 @@ export default function PresentationDeck({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
-      
-      
+      if (revealOpen) return;
+
       if (whiteboardOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -719,6 +754,11 @@ export default function PresentationDeck({
         if (event.key === 'w' || event.key === 'W') {
           event.preventDefault();
           setWhiteboardOpen(true);
+          return;
+        }
+        if (event.key === 'r' || event.key === 'R') {
+          event.preventDefault();
+          setRevealOpen(true);
           return;
         }
         if (event.key === '?') {
@@ -815,6 +855,7 @@ export default function PresentationDeck({
     jumpBuffer,
     openPresenter,
     whiteboardOpen,
+    revealOpen,
   ]);
 
   const toggleAuto = (): void => {
@@ -1081,6 +1122,15 @@ export default function PresentationDeck({
             disabled={total === 0}
           >
             {ICON_QR}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={() => setRevealOpen((open) => !open)}
+            aria-label="Abrir modo técnico"
+            title="Modo técnico (R)"
+          >
+            {ICON_CODE}
           </button>
           <button
             type="button"
@@ -1366,6 +1416,10 @@ export default function PresentationDeck({
                 </dt>
                 <dd>Grade de slides (visão geral)</dd>
                 <dt>
+                  <kbd>R</kbd>
+                </dt>
+                <dd>Modo técnico (reveal.js)</dd>
+                <dt>
                   <kbd>P</kbd>
                 </dt>
                 <dd>Abrir a janela do apresentador</dd>
@@ -1566,6 +1620,15 @@ export default function PresentationDeck({
             title={currentItem?.title}
             onClose={() => setCanvasOpen(false)}
             onHandle={registerCanvasHandle}
+          />
+        </Suspense>
+      ) : null}
+
+      {revealOpen ? (
+        <Suspense fallback={null}>
+          <RevealDeck
+            onClose={() => setRevealOpen(false)}
+            onHandle={registerRevealHandle}
           />
         </Suspense>
       ) : null}
