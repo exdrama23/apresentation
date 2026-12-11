@@ -17,6 +17,13 @@ import {
   saveDeck,
 } from '@/components/presentation/deck-storage';
 import {
+  exportHtml,
+  exportPdf,
+  exportPngZip,
+  exportPptx,
+  type ExportProgress,
+} from '@/components/presentation/deck-export';
+import {
   createRoomCode,
   isLocalHost,
   remoteUrl,
@@ -94,6 +101,15 @@ const COUNTDOWN_OPTIONS = [0, 5, 10, 15] as const;
 type CountdownMinutes = (typeof COUNTDOWN_OPTIONS)[number];
 const COUNTDOWN_STORAGE = 'slides-countdown-min';
 const JUMP_MAX_DIGITS = 4;
+
+type ExportKind = 'pdf' | 'png' | 'pptx' | 'html';
+
+const EXPORT_LABELS: Record<ExportKind, string> = {
+  pdf: 'PDF',
+  png: 'PNG',
+  pptx: 'PPTX',
+  html: 'HTML',
+};
 
 function isCountdown(value: number): value is CountdownMinutes {
   return (COUNTDOWN_OPTIONS as readonly number[]).includes(value);
@@ -250,6 +266,9 @@ export default function PresentationDeck({
   const [revealOpen, setRevealOpen] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<boolean>(() => deckCache === DEFAULT_DECK);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [remoteCode, setRemoteCode] = useState('');
@@ -269,6 +288,7 @@ export default function PresentationDeck({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const deckFileInputRef = useRef<HTMLInputElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const deckRef = useRef<PaperCurlItem[]>(deck);
   const saveTimer = useRef<number | null>(null);
   const seeded = useRef(deckCache.length > 0);
@@ -491,6 +511,23 @@ export default function PresentationDeck({
     onChange();
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+
+  useEffect(() => {
+    if (!exportOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const menu = exportMenuRef.current;
+      if (menu && !menu.contains(event.target as Node)) setExportOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setExportOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [exportOpen]);
 
   
   useEffect(() => {
@@ -946,6 +983,32 @@ export default function PresentationDeck({
     exportDeckJson(deck);
   };
 
+  const runExport = async (kind: ExportKind): Promise<void> => {
+    if (deck.length === 0 || exporting) return;
+    setExportOpen(false);
+    setExportError(null);
+    const label = EXPORT_LABELS[kind];
+    setExporting({ done: 0, total: deck.length, label });
+    const onProgress: ExportProgress = (done, total) => {
+      setExporting({ done, total, label });
+    };
+    const source = deck;
+    try {
+      if (kind === 'pdf') await exportPdf(source, onProgress);
+      else if (kind === 'png') await exportPngZip(source, onProgress);
+      else if (kind === 'pptx') await exportPptx(source, onProgress);
+      else await exportHtml(source, onProgress);
+    } catch (errorCaught: unknown) {
+      setExportError(
+        errorCaught instanceof Error
+          ? `Não foi possível exportar ${label}: ${errorCaught.message}`
+          : `Não foi possível exportar ${label}.`,
+      );
+    } finally {
+      setExporting(null);
+    }
+  };
+
   const pickDeckJson = (): void => {
     setImportError(null);
     deckFileInputRef.current?.click();
@@ -1209,16 +1272,74 @@ export default function PresentationDeck({
             hidden
             onChange={onPdfSelected}
           />
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={exportDeck}
-            aria-label="Exportar deck (.json)"
-            title="Exportar deck (.json)"
-            disabled={total === 0}
-          >
-            {ICON_DOWNLOAD}
-          </button>
+          <div className="exp-menu-wrap" ref={exportMenuRef}>
+            <button
+              type="button"
+              className="presentation-icon-btn"
+              onClick={() => setExportOpen((open) => !open)}
+              aria-label="Exportar apresentação"
+              title="Exportar apresentação"
+              aria-haspopup="menu"
+              aria-expanded={exportOpen}
+              disabled={total === 0 || exporting !== null}
+            >
+              {ICON_DOWNLOAD}
+            </button>
+            {exportOpen ? (
+              <div className="exp-menu" role="menu" aria-label="Exportar apresentação">
+                <p className="exp-menu-title">Exportar como</p>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="exp-menu-item"
+                  onClick={() => void runExport('pdf')}
+                >
+                  <span className="exp-menu-item-label">PDF</span>
+                  <span className="exp-menu-item-hint">Documento paginado</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="exp-menu-item"
+                  onClick={() => void runExport('png')}
+                >
+                  <span className="exp-menu-item-label">PNG (zip)</span>
+                  <span className="exp-menu-item-hint">Um PNG por slide</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="exp-menu-item"
+                  onClick={() => void runExport('pptx')}
+                >
+                  <span className="exp-menu-item-label">PPTX</span>
+                  <span className="exp-menu-item-hint">PowerPoint editável</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="exp-menu-item"
+                  onClick={() => void runExport('html')}
+                >
+                  <span className="exp-menu-item-label">HTML</span>
+                  <span className="exp-menu-item-hint">Arquivo único offline</span>
+                </button>
+                <div className="exp-menu-sep" role="separator" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="exp-menu-item ghost"
+                  onClick={() => {
+                    setExportOpen(false);
+                    exportDeck();
+                  }}
+                >
+                  <span className="exp-menu-item-label">Deck (.json)</span>
+                  <span className="exp-menu-item-hint">Backup dos dados</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
           <button
             type="button"
             className="presentation-icon-btn"
@@ -1444,6 +1565,30 @@ export default function PresentationDeck({
               type="button"
               className="presentation-import-dismiss"
               onClick={() => setImportError(null)}
+              aria-label="Fechar aviso"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        {exporting ? (
+          <div className="exp-toast" role="status" aria-live="polite">
+            <span className="presentation-spinner small" aria-hidden="true" />
+            <span>
+              Exportando {exporting.label}…
+              {exporting.total > 0 ? ` ${exporting.done}/${exporting.total}` : ''}
+            </span>
+          </div>
+        ) : null}
+
+        {exportError ? (
+          <div className="exp-error" role="alert">
+            <span>{exportError}</span>
+            <button
+              type="button"
+              className="presentation-import-dismiss"
+              onClick={() => setExportError(null)}
               aria-label="Fechar aviso"
             >
               ×
