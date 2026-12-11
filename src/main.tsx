@@ -11,9 +11,58 @@ import './tokens.css';
 import './views/docs/docs.css';
 import './style.css';
 
-if ('serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+const BUILD_ID = '2026-12-11-2';
+const BUILD_CACHE_KEY = 'aiox-build';
+
+async function clearStaleBuildCache(): Promise<void> {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem(BUILD_CACHE_KEY);
+  } catch {
+    return;
+  }
+  if (stored === BUILD_ID) return;
+  let hasCache = false;
+  try {
+    if ('caches' in window) hasCache = (await caches.keys()).length > 0;
+  } catch {
+    hasCache = false;
+  }
+  try {
+    localStorage.setItem(BUILD_CACHE_KEY, BUILD_ID);
+  } catch {
+    return;
+  }
+  if (!hasCache) return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.map((registration) => registration.unregister()));
+    }
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((key) => caches.delete(key)));
+    }
+  } catch {
+
+  }
+  window.location.reload();
 }
+
+void (async () => {
+  await clearStaleBuildCache();
+  registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+      const check = (): void => {
+        if (navigator.onLine) void registration.update();
+      };
+      window.addEventListener('focus', check);
+      window.setInterval(check, 30 * 60 * 1000);
+    },
+  });
+})();
 
 const root = document.getElementById('root');
 
