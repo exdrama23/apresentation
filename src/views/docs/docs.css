@@ -5169,3 +5169,143 @@ html[data-docs-theme="dark"] .concept-error {
 .slides-capture .slide-title-slide .doc-card {
   padding: 21px 22px;
 }
+
+
+.wb-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: #0B1118;
+  color: #F2F7FC;
+  font-family: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.wb-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 54px;
+  padding: 0 16px 0 20px;
+  border-bottom: 1px solid #1F3A4D;
+  background: #0E1A24;
+}
+
+.wb-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wb-badge {
+  flex: 0 0 auto;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #7FB2F0;
+  color: #0B1118;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.wb-hint {
+  overflow: hidden;
+  font-size: 12px;
+  color: #8FA6B8;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-notice {
+  overflow: hidden;
+  font-size: 12px;
+  color: #fbbf24;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wb-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.wb-btn {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid #1F3A4D;
+  border-radius: 8px;
+  background: #12222e;
+  color: #F2F7FC;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.wb-btn:hover:not(:disabled) {
+  border-color: #2b5065;
+  background: #16303f;
+}
+
+.wb-btn:focus-visible {
+  outline: 2px solid #7FB2F0;
+  outline-offset: 2px;
+}
+
+.wb-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.wb-actions .wb-close {
+  border-color: #7FB2F0;
+  background: #7FB2F0;
+  color: #0B1118;
+  font-weight: 600;
+}
+
+.wb-actions .wb-close:hover:not(:disabled) {
+  border-color: #a9cbf5;
+  background: #a9cbf5;
+}
+
+.wb-canvas {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #0B1118;
+}
+
+.wb-canvas > .excalidraw {
+  width: 100%;
+  height: 100%;
+}
+
+.wb-canvas .excalidraw {
+  --color-primary: #7FB2F0;
+  --color-primary-darker: #6aa2e4;
+  --color-primary-darkest: #5a90d0;
+}
+
+@media (max-width: 720px) {
+  .wb-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+  }
+
+  .wb-hint {
+    display: none;
+  }
+}

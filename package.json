@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "^0.18.1",
     "echarts": "^6.1.0",
     "html-to-image": "^1.11.13",
     "katex": "^0.19.1",

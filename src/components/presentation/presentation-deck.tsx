@@ -33,6 +33,8 @@ import '@/components/presentation/presenter.css';
 const SlideCanvas = lazy(() => import('@/components/presentation/slide-canvas'));
 import type { SlideCanvasHandle } from '@/components/presentation/slide-canvas';
 
+const Whiteboard = lazy(() => import('@/components/presentation/whiteboard'));
+
 export type PresentationDeckProps = {
   items: PaperCurlItem[];
   onClose: () => void;
@@ -174,6 +176,14 @@ const ICON_SCRIPT = (
   </svg>
 );
 
+const ICON_WHITEBOARD = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="4" width="20" height="13" rx="2" />
+    <path d="M8 21h8M12 17v4" />
+    <path d="M7 12.5 10 9l4 3.5" />
+  </svg>
+);
+
 const ICON_QR = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -202,6 +212,7 @@ export default function PresentationDeck({
   const [orderOpen, setOrderOpen] = useState(false);
   const [playerOpen, setPlayerOpen] = useState(false);
   const [canvasOpen, setCanvasOpen] = useState(false);
+  const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [remoteOpen, setRemoteOpen] = useState(false);
@@ -638,6 +649,15 @@ export default function PresentationDeck({
     const onKey = (event: KeyboardEvent): void => {
       
       
+      if (whiteboardOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setWhiteboardOpen(false);
+        }
+        return;
+      }
+
       if (overlayMode) {
         if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) {
           event.preventDefault();
@@ -694,6 +714,11 @@ export default function PresentationDeck({
         if (event.key === '.') {
           event.preventDefault();
           setOverlayMode((current) => (current === 'white' ? null : 'white'));
+          return;
+        }
+        if (event.key === 'w' || event.key === 'W') {
+          event.preventDefault();
+          setWhiteboardOpen(true);
           return;
         }
         if (event.key === '?') {
@@ -789,6 +814,7 @@ export default function PresentationDeck({
     helpOpen,
     jumpBuffer,
     openPresenter,
+    whiteboardOpen,
   ]);
 
   const toggleAuto = (): void => {
@@ -1055,6 +1081,15 @@ export default function PresentationDeck({
             disabled={total === 0}
           >
             {ICON_QR}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={() => setWhiteboardOpen((open) => !open)}
+            aria-label="Quadro branco"
+            title="Quadro branco (W)"
+          >
+            {ICON_WHITEBOARD}
           </button>
           <button
             type="button"
@@ -1532,6 +1567,12 @@ export default function PresentationDeck({
             onClose={() => setCanvasOpen(false)}
             onHandle={registerCanvasHandle}
           />
+        </Suspense>
+      ) : null}
+
+      {whiteboardOpen ? (
+        <Suspense fallback={null}>
+          <Whiteboard onClose={() => setWhiteboardOpen(false)} />
         </Suspense>
       ) : null}
 
