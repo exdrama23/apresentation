@@ -11,6 +11,12 @@ import {
 } from '@/components/presentation/editor-capture';
 import { isWarmed, warmSlides } from '@/components/presentation/slide-preload';
 import {
+  exportDeckJson,
+  importDeckJson,
+  loadDeck,
+  saveDeck,
+} from '@/components/presentation/deck-storage';
+import {
   createRoomCode,
   isLocalHost,
   remoteUrl,
@@ -195,6 +201,23 @@ const ICON_CODE = (
   </svg>
 );
 
+const ICON_DOWNLOAD = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M12 15V3" />
+  </svg>
+);
+
+const ICON_JSON_IN = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+    <path d="M10 12a2 2 0 0 0-2 2 2 2 0 0 0 2 2" />
+    <path d="M14 12a2 2 0 0 1 2 2 2 2 0 0 1-2 2" />
+  </svg>
+);
+
 const ICON_QR = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <rect x="3" y="3" width="7" height="7" rx="1" />
@@ -227,6 +250,7 @@ export default function PresentationDeck({
   const [revealOpen, setRevealOpen] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<boolean>(() => deckCache === DEFAULT_DECK);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [remoteCode, setRemoteCode] = useState('');
   const [remoteQr, setRemoteQr] = useState('');
@@ -244,6 +268,9 @@ export default function PresentationDeck({
   const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const deckFileInputRef = useRef<HTMLInputElement | null>(null);
+  const deckRef = useRef<PaperCurlItem[]>(deck);
+  const saveTimer = useRef<number | null>(null);
   const seeded = useRef(deckCache.length > 0);
   const remoteHost = useRef<HostHandle | null>(null);
   const remoteCommand = useRef<(command: RemoteCommand) => void>(() => undefined);
@@ -262,6 +289,8 @@ export default function PresentationDeck({
   }>({ items: [], index: 0, total: 0, auto: false, elapsedMs: 0 });
   const laserRef = useRef<HTMLDivElement | null>(null);
 
+  deckRef.current = deck;
+
   const total = deck.length;
   const currentItem = deck[index];
   const autoplay = prefs.auto && total > 1 ? prefs.interval : 0;
@@ -270,6 +299,44 @@ export default function PresentationDeck({
   const commitDeck = useCallback((next: PaperCurlItem[]): void => {
     deckCache = next;
     setDeck(next);
+  }, []);
+
+  useEffect(() => {
+    if (deckCache !== DEFAULT_DECK) {
+      setRestoring(false);
+      return;
+    }
+    let alive = true;
+    void loadDeck().then((saved) => {
+      if (!alive) return;
+      if (saved && saved.length > 0) {
+        commitDeck(saved);
+        seeded.current = true;
+      }
+      setRestoring(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [commitDeck]);
+
+  useEffect(() => {
+    if (restoring) return;
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveTimer.current = null;
+      void saveDeck(deckRef.current);
+    }, 600);
+  }, [deck, restoring]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimer.current !== null) {
+        window.clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+        void saveDeck(deckRef.current);
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -874,6 +941,36 @@ export default function PresentationDeck({
     fileInputRef.current?.click();
   };
 
+  const exportDeck = (): void => {
+    if (deck.length === 0) return;
+    exportDeckJson(deck);
+  };
+
+  const pickDeckJson = (): void => {
+    setImportError(null);
+    deckFileInputRef.current?.click();
+  };
+
+  const onDeckJsonSelected = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+
+    setImportError(null);
+
+    try {
+      const imported = await importDeckJson(file);
+      commitDeck(imported);
+      setIndex(0);
+    } catch (errorCaught: unknown) {
+      setImportError(
+        errorCaught instanceof Error
+          ? `Não foi possível importar o deck: ${errorCaught.message}`
+          : 'Não foi possível importar o deck.',
+      );
+    }
+  };
+
   const onPdfSelected = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
     const files = Array.from(event.currentTarget.files ?? []);
     
@@ -1114,6 +1211,32 @@ export default function PresentationDeck({
           />
           <button
             type="button"
+            className="presentation-icon-btn"
+            onClick={exportDeck}
+            aria-label="Exportar deck (.json)"
+            title="Exportar deck (.json)"
+            disabled={total === 0}
+          >
+            {ICON_DOWNLOAD}
+          </button>
+          <button
+            type="button"
+            className="presentation-icon-btn"
+            onClick={pickDeckJson}
+            aria-label="Importar deck (.json)"
+            title="Importar deck (.json) (substitui os slides)"
+          >
+            {ICON_JSON_IN}
+          </button>
+          <input
+            ref={deckFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={onDeckJsonSelected}
+          />
+          <button
+            type="button"
             data-remote-toggle
             className={'presentation-icon-btn' + (remotePeers > 0 ? ' is-connected' : '')}
             onClick={() => void openRemote()}
@@ -1189,14 +1312,16 @@ export default function PresentationDeck({
               </button>
             </div>
           </div>
-        ) : !ready ? (
+        ) : !ready || restoring ? (
           <div className="presentation-loader" role="status" aria-live="polite">
             <span className="presentation-spinner" aria-hidden="true" />
             <p>
-              {warming
-                ? `Carregando slides… ${warming.done}/${warming.total}`
-                : 'Preparando apresentação…'}
-              {!warming && loading ? ` ${loading.done}/${loading.total}` : ''}
+              {restoring
+                ? 'Restaurando deck…'
+                : warming
+                  ? `Carregando slides… ${warming.done}/${warming.total}`
+                  : 'Preparando apresentação…'}
+              {!restoring && !warming && loading ? ` ${loading.done}/${loading.total}` : ''}
             </p>
           </div>
         ) : (
@@ -1326,7 +1451,7 @@ export default function PresentationDeck({
           </div>
         ) : null}
 
-        {ready && total > 0 ? (
+        {ready && !restoring && total > 0 ? (
           <div className="presentation-status" aria-live="off">
             <button
               type="button"

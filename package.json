@@ -12,6 +12,7 @@
     "@excalidraw/excalidraw": "^0.18.1",
     "echarts": "^6.1.0",
     "html-to-image": "^1.11.13",
+    "idb": "^8.0.4",
     "katex": "^0.19.1",
     "mermaid": "^12.4.1",
     "mqtt": "^5.17.0",
