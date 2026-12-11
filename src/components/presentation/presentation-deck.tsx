@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import PaperCurlCarousel, { type PaperCurlItem } from '@/components/ui/paper-curl-carousel';
-import { DEFAULT_DECK } from '@/components/presentation/default-deck';
+import { DEFAULT_DECK, DEFAULT_DECK_VERSION } from '@/components/presentation/default-deck';
 import SlideEditor from '@/components/presentation/slide-editor';
 import SlideOrder from '@/components/presentation/slide-order';
 import {
@@ -440,6 +440,13 @@ const ICON_QR = (
   </svg>
 );
 
+const ICON_GEAR = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+  </svg>
+);
+
 const ICON_PALETTE = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 3a9 9 0 1 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a2 2 0 0 1 0-4h4a4 4 0 0 0 4-4c0-2.8-4-5-9-5Z" />
@@ -768,6 +775,22 @@ export default function PresentationDeck({
 
   useEffect(() => {
     if (deckCache !== DEFAULT_DECK) {
+      setRestoring(false);
+      return;
+    }
+    const buildKey = 'slides-deck-build';
+    let storedBuild: string | null = null;
+    try {
+      storedBuild = localStorage.getItem(buildKey);
+    } catch {
+      storedBuild = null;
+    }
+    if (storedBuild !== DEFAULT_DECK_VERSION) {
+      try {
+        localStorage.setItem(buildKey, DEFAULT_DECK_VERSION);
+      } catch {
+
+      }
       setRestoring(false);
       return;
     }
@@ -3562,7 +3585,7 @@ export default function PresentationDeck({
                   className={'presentation-remote-qr' + (remoteOptionsOpen ? ' is-editing' : '')}
                   onClick={() => setRemoteOptionsOpen((open) => !open)}
                   aria-expanded={remoteOptionsOpen}
-                  title="Toque para escolher o que aparece no controle"
+                  title="Código QR do controle remoto"
                 >
                   {remoteQr ? (
                     <div dangerouslySetInnerHTML={{ __html: remoteQr }} />
@@ -3570,12 +3593,27 @@ export default function PresentationDeck({
                     <span className="presentation-remote-spinner" aria-hidden="true" />
                   )}
                   <span className="presentation-remote-qr-hint">
-                    {remoteOptionsOpen ? 'Ocultar opções do controle' : 'Toque no QR para personalizar o controle'}
+                    Aponte a câmera do celular para o QR
                   </span>
                 </button>
+                <button
+                  type="button"
+                  className={'presentation-remote-config' + (remoteOptionsOpen ? ' is-on' : '')}
+                  onClick={() => setRemoteOptionsOpen((open) => !open)}
+                  aria-expanded={remoteOptionsOpen}
+                  aria-controls="remote-caps-panel"
+                >
+                  {ICON_GEAR}
+                  <span>Configuração</span>
+                </button>
                 {remoteOptionsOpen ? (
-                  <div className="presentation-remote-caps" role="group" aria-label="Opções exibidas no controle">
-                    <p className="presentation-remote-caps-title">O que aparece no celular</p>
+                  <div
+                    id="remote-caps-panel"
+                    className="presentation-remote-caps"
+                    role="group"
+                    aria-label="Configuração do controle remoto"
+                  >
+                    <p className="presentation-remote-caps-title">Configuração do controle remoto</p>
                     {REMOTE_CAP_LABELS.map(([key, label]) => (
                       <label className="presentation-remote-cap" key={key}>
                         <input
