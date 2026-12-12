@@ -33,9 +33,11 @@ import {
   type HostHandle,
   type RemoteCanvasPayload,
   type RemoteCommand,
+  type RemoteFilePayload,
   type RemoteLaser,
   type RemoteNetwork,
   type RemoteSnapshot,
+  type RemoteStroke,
   type RemoteText,
   type RemoteView,
 } from '@/components/presentation/slide-remote';
@@ -194,6 +196,14 @@ function clampUnit(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
 }
+
+function base64ToBlob(data: string, type: string): Blob {
+  const binary = atob(data);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: type || 'application/octet-stream' });
+}
+
 
 
 let deckCache: PaperCurlItem[] = DEFAULT_DECK;
@@ -441,6 +451,7 @@ export default function PresentationDeck({
   const [jumpBuffer, setJumpBuffer] = useState('');
   const [laserOn, setLaserOn] = useState(false);
   const [remoteText, setRemoteText] = useState<string | null>(null);
+  const [remoteFileNotice, setRemoteFileNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [nextThumb, setNextThumb] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
@@ -482,6 +493,9 @@ export default function PresentationDeck({
   const nextThumbRef = useRef<string | null>(null);
   const remoteLaserTimer = useRef<number | null>(null);
   const remoteTextTimer = useRef<number | null>(null);
+  const telestratorRef = useRef<HTMLCanvasElement | null>(null);
+  const strokesRef = useRef<RemoteStroke[]>([]);
+  const remoteFileTimer = useRef<number | null>(null);
 
   deckRef.current = deck;
 
@@ -902,6 +916,110 @@ export default function PresentationDeck({
     }, 8000);
   }, []);
 
+  const redrawTelestrator = useCallback((): void => {
+    const canvas = telestratorRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.max(1, Math.round(rect.width * ratio));
+    const height = Math.max(1, Math.round(rect.height * ratio));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, rect.width, rect.height);
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    for (const stroke of strokesRef.current) {
+      const points = stroke.points;
+      if (points.length === 0) continue;
+      context.strokeStyle = stroke.color;
+      context.fillStyle = stroke.color;
+      context.lineWidth = Math.max(1, stroke.width * rect.height);
+      if (points.length === 1) {
+        const [px, py] = points[0];
+        context.beginPath();
+        context.arc(px * rect.width, py * rect.height, context.lineWidth / 2, 0, Math.PI * 2);
+        context.fill();
+        continue;
+      }
+      context.beginPath();
+      points.forEach((point, position) => {
+        const x = clampUnit(point[0]) * rect.width;
+        const y = clampUnit(point[1]) * rect.height;
+        if (position === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      });
+      context.stroke();
+    }
+  }, []);
+
+  const applyRemoteStroke = useCallback(
+    (stroke: RemoteStroke): void => {
+      if (stroke.clear) {
+        strokesRef.current = [];
+        redrawTelestrator();
+        return;
+      }
+      if (stroke.points.length === 0) return;
+      strokesRef.current.push(stroke);
+      if (strokesRef.current.length > 4000) strokesRef.current.splice(0, 1000);
+      redrawTelestrator();
+    },
+    [redrawTelestrator],
+  );
+
+  const showFileNotice = useCallback((ok: boolean, text: string): void => {
+    setRemoteFileNotice({ ok, text });
+    if (remoteFileTimer.current !== null) window.clearTimeout(remoteFileTimer.current);
+    remoteFileTimer.current = window.setTimeout(() => {
+      remoteFileTimer.current = null;
+      setRemoteFileNotice(null);
+    }, 6000);
+  }, []);
+
+  const applyRemoteFile = useCallback(
+    (payload: RemoteFilePayload): void => {
+      try {
+        const blob = base64ToBlob(payload.data, payload.type);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = payload.name || 'arquivo';
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+        showFileNotice(true, `Arquivo recebido: ${payload.name || 'arquivo'}`);
+      } catch {
+        showFileNotice(false, 'Não foi possível receber o arquivo.');
+      }
+    },
+    [showFileNotice],
+  );
+
+  useEffect(() => {
+    const canvas = telestratorRef.current;
+    const host = bodyRef.current;
+    redrawTelestrator();
+    if (!canvas) return;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => redrawTelestrator()) : null;
+    if (observer) {
+      if (host) observer.observe(host);
+      observer.observe(canvas);
+    }
+    const onResize = (): void => redrawTelestrator();
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [redrawTelestrator]);
+
+
   const enterFullscreen = useCallback(() => {
     const el = bodyRef.current;
     if (!el) return;
@@ -1076,6 +1194,7 @@ export default function PresentationDeck({
       remoteHost.current = null;
       if (remoteLaserTimer.current !== null) window.clearTimeout(remoteLaserTimer.current);
       if (remoteTextTimer.current !== null) window.clearTimeout(remoteTextTimer.current);
+      if (remoteFileTimer.current !== null) window.clearTimeout(remoteFileTimer.current);
     };
   }, []);
 
@@ -1104,13 +1223,15 @@ export default function PresentationDeck({
           applyRemoteLaser,
           applyRemoteText,
           network,
+          applyRemoteFile,
+          applyRemoteStroke,
         );
         remoteHost.current.update(buildRemoteSnapshot());
       } catch {
         setRemoteError('Não foi possível iniciar o controle. Verifique a conexão.');
       }
     },
-    [applyRemoteLaser, applyRemoteText, buildRemoteSnapshot],
+    [applyRemoteLaser, applyRemoteText, applyRemoteFile, applyRemoteStroke, buildRemoteSnapshot],
   );
 
   const openRemote = useCallback((): void => {
@@ -2219,7 +2340,28 @@ export default function PresentationDeck({
 
         {laserOn ? <div ref={laserRef} className="pres-laser" aria-hidden="true" /> : null}
 
+        <canvas ref={telestratorRef} className="pres-telestrator" aria-hidden="true" />
+
         <div ref={remoteLaserRef} className="pres-remote-laser" aria-hidden="true" />
+
+        {remoteFileNotice ? (
+          <div
+            className={'pres-file-toast' + (remoteFileNotice.ok ? '' : ' is-error')}
+            role={remoteFileNotice.ok ? 'status' : 'alert'}
+            aria-live="polite"
+          >
+            <span>{remoteFileNotice.text}</span>
+            <button
+              type="button"
+              className="pres-file-toast-close"
+              onClick={() => setRemoteFileNotice(null)}
+              aria-label="Fechar aviso"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
 
         {remoteText ? (
           <div className="pres-remote-text" role="status" aria-live="polite">

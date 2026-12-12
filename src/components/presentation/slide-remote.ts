@@ -31,6 +31,15 @@ export type RemoteLaser = { x: number; y: number; on: boolean };
 
 export type RemoteText = { text: string };
 
+export type RemoteFilePayload = { name: string; type: string; data: string };
+
+export type RemoteStroke = {
+  points: Array<[number, number]>;
+  color: string;
+  width: number;
+  clear?: boolean;
+};
+
 export type RemoteCanvasDiagram = { svg: string; title?: string } | { src: string; title?: string };
 
 export type RemoteCanvasPayload = {
@@ -65,8 +74,60 @@ type RelayEnvelope =
   | { t: 'view'; d: RemoteView }
   | { t: 'laser'; d: RemoteLaser }
   | { t: 'text'; d: RemoteText }
+  | { t: 'file'; d: RemoteFilePayload }
+  | { t: 'stroke'; d: RemoteStroke }
+  | { t: 'err'; d: { message: string } }
   | { t: 'hello' }
   | { t: 'hi' };
+
+const RELAY_MAX_CHARS = 900_000;
+const RELAY_FILE_MAX_CHARS = 600_000;
+
+export const REMOTE_FILE_MAX_BYTES = 8 * 1024 * 1024;
+
+const P2P_FILE_MAX_CHARS = Math.ceil((REMOTE_FILE_MAX_BYTES * 4) / 3);
+
+export function remoteFileLimit(network: RemoteNetwork): number {
+  return network === 'relay' ? RELAY_FILE_MAX_CHARS : REMOTE_FILE_MAX_BYTES;
+}
+
+export function base64Bytes(base64: string): number {
+  const clean = base64.replace(/=+$/, '');
+  return Math.floor((clean.length * 3) / 4);
+}
+
+function sanitizePoint(raw: unknown): [number, number] | null {
+  if (!Array.isArray(raw) || raw.length < 2) return null;
+  const x = Number(raw[0]);
+  const y = Number(raw[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return [clamp01(x), clamp01(y)];
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value));
+}
+
+function sanitizeStroke(payload: unknown): RemoteStroke | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const raw = payload as Partial<RemoteStroke>;
+  if (raw.clear === true) {
+    return { points: [], color: '#ff3b30', width: 0.01, clear: true };
+  }
+  if (!Array.isArray(raw.points)) return null;
+  const points: Array<[number, number]> = [];
+  for (const point of raw.points) {
+    const clean = sanitizePoint(point);
+    if (clean) points.push(clean);
+  }
+  if (points.length < 1) return null;
+  const color = typeof raw.color === 'string' ? raw.color.slice(0, 32) : '#ff3b30';
+  const widthRaw = Number(raw.width);
+  const width = Number.isFinite(widthRaw) ? Math.min(0.1, Math.max(0.001, widthRaw)) : 0.01;
+  return { points, color, width };
+}
+
+
 
 const randomId = (): string => Math.random().toString(36).slice(2, 10);
 
@@ -167,9 +228,11 @@ export async function startHost(
   onLaser: (laser: RemoteLaser) => void = () => undefined,
   onText: (payload: RemoteText) => void = () => undefined,
   network: RemoteNetwork = 'local',
+  onFile: (payload: RemoteFilePayload) => void = () => undefined,
+  onStroke: (stroke: RemoteStroke) => void = () => undefined,
 ): Promise<HostHandle> {
   if (network === 'relay') {
-    return startHostRelay(code, onCommand, onPeers, onCanvasRequest, onView, onLaser, onText);
+    return startHostRelay(code, onCommand, onPeers, onCanvasRequest, onView, onLaser, onText, onFile, onStroke);
   }
   const { joinRoom } = await import('trystero');
   const room = joinRoom({ appId: APP_ID }, `slides-${code}`);
@@ -179,6 +242,9 @@ export async function startHost(
   const view = room.makeAction<RemoteView>('view');
   const laser = room.makeAction<RemoteLaser>('laser');
   const text = room.makeAction<RemoteText>('text');
+  const file = room.makeAction<RemoteFilePayload>('file');
+  const stroke = room.makeAction<RemoteStroke>('stroke');
+  const err = room.makeAction<{ message: string }>('err');
 
   let snapshot: RemoteSnapshot | null = null;
   let peers = 0;
@@ -208,6 +274,22 @@ export async function startHost(
     const next = payload as RemoteText;
     if (typeof next.text !== 'string') return;
     onText({ text: next.text });
+  });
+
+  file.onMessage((payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const next = payload as RemoteFilePayload;
+    if (typeof next.name !== 'string' || typeof next.data !== 'string') return;
+    if (next.data.length > P2P_FILE_MAX_CHARS) {
+      void err.send({ message: 'Arquivo grande demais (limite de 8 MB).' }).catch(() => undefined);
+      return;
+    }
+    onFile({ name: next.name, type: typeof next.type === 'string' ? next.type : '', data: next.data });
+  });
+
+  stroke.onMessage((payload) => {
+    const next = sanitizeStroke(payload);
+    if (next) onStroke(next);
   });
 
   room.onPeerJoin(() => {
@@ -247,6 +329,8 @@ export type ControllerHandle = {
   sendView: (view: RemoteView) => void;
   sendLaser: (laser: RemoteLaser) => void;
   sendText: (text: string) => void;
+  sendFile: (payload: RemoteFilePayload) => void;
+  sendStroke: (stroke: RemoteStroke) => void;
   leave: () => void;
 };
 
@@ -257,10 +341,11 @@ export async function startController(
   onStatus: (status: RemoteStatus) => void,
   onCanvas: (payload: RemoteCanvasPayload) => void,
   network: RemoteNetwork = 'local',
+  onError: (message: string) => void = () => undefined,
 ): Promise<ControllerHandle> {
   onStatus('connecting');
   if (network === 'relay') {
-    return startControllerRelay(code, onSnapshot, onStatus, onCanvas);
+    return startControllerRelay(code, onSnapshot, onStatus, onCanvas, onError);
   }
   const { joinRoom } = await import('trystero');
   const room = joinRoom({ appId: APP_ID }, `slides-${code}`);
@@ -270,6 +355,9 @@ export async function startController(
   const view = room.makeAction<RemoteView>('view');
   const laser = room.makeAction<RemoteLaser>('laser');
   const text = room.makeAction<RemoteText>('text');
+  const file = room.makeAction<RemoteFilePayload>('file');
+  const stroke = room.makeAction<RemoteStroke>('stroke');
+  const err = room.makeAction<{ message: string }>('err');
 
   let peers = 0;
   let lastLaser = 0;
@@ -279,6 +367,11 @@ export async function startController(
   });
   canvas.onMessage((payload) => {
     if (payload && typeof payload === 'object') onCanvas(payload as RemoteCanvasPayload);
+  });
+  err.onMessage((payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const message = (payload as { message?: unknown }).message;
+    if (typeof message === 'string') onError(message);
   });
 
   room.onPeerJoin(() => {
@@ -317,6 +410,18 @@ export async function startController(
     sendText(value) {
       void text.send({ text: value }).catch(() => undefined);
     },
+    sendFile(payload) {
+      if (payload.data.length > P2P_FILE_MAX_CHARS) {
+        onError('Arquivo grande demais (limite de 8 MB).');
+        return;
+      }
+      void file.send(payload).catch(() => onError('Não foi possível enviar o arquivo.'));
+    },
+    sendStroke(next) {
+      const clean = sanitizeStroke(next);
+      if (!clean) return;
+      void stroke.send(clean).catch(() => undefined);
+    },
     leave() {
       void room.leave().catch(() => undefined);
     },
@@ -326,8 +431,6 @@ export async function startController(
 
 
 
-const RELAY_MAX_CHARS = 900_000;
-
 async function startHostRelay(
   code: string,
   onCommand: (command: RemoteCommand) => void,
@@ -336,6 +439,8 @@ async function startHostRelay(
   onView: (view: RemoteView) => void,
   onLaser: (laser: RemoteLaser) => void,
   onText: (payload: RemoteText) => void,
+  onFile: (payload: RemoteFilePayload) => void,
+  onStroke: (stroke: RemoteStroke) => void,
 ): Promise<HostHandle> {
   const { connect } = await import('mqtt');
   const { key, channel } = await relaySession(code);
@@ -353,12 +458,17 @@ async function startHostRelay(
   let peers = 0;
   let lastHello = 0;
 
-  const publish = (envelope: RelayEnvelope): void => {
+  const publish = (envelope: RelayEnvelope, notifyOverflow = true): void => {
     if (!client.connected) return;
     void seal(key, envelope)
       .then((bytes) => {
         const text = toBase64(bytes);
-        if (text.length > RELAY_MAX_CHARS) return;
+        if (text.length > RELAY_MAX_CHARS) {
+          if (notifyOverflow && envelope.t !== 'err') {
+            publish({ t: 'err', d: { message: 'Arquivo grande demais para o relay (limite de ~600 KB).' } }, false);
+          }
+          return;
+        }
         client.publish(txTopic, text, { qos: 0 });
       })
       .catch(() => undefined);
@@ -397,6 +507,21 @@ async function startHostRelay(
         if (envelope.t === 'text') {
           lastHello = Date.now();
           onText(envelope.d);
+          return;
+        }
+        if (envelope.t === 'file') {
+          lastHello = Date.now();
+          if (envelope.d.data.length > RELAY_FILE_MAX_CHARS) {
+            publish({ t: 'err', d: { message: 'Arquivo grande demais para o relay (limite de ~600 KB).' } }, false);
+            return;
+          }
+          onFile(envelope.d);
+          return;
+        }
+        if (envelope.t === 'stroke') {
+          lastHello = Date.now();
+          const clean = sanitizeStroke(envelope.d);
+          if (clean) onStroke(clean);
           return;
         }
         if (envelope.t === 'cmd') {
@@ -456,6 +581,7 @@ async function startControllerRelay(
   onSnapshot: (snapshot: RemoteSnapshot) => void,
   onStatus: (status: RemoteStatus) => void,
   onCanvas: (payload: RemoteCanvasPayload) => void,
+  onError: (message: string) => void,
 ): Promise<ControllerHandle> {
   const { connect } = await import('mqtt');
   const { key, channel } = await relaySession(code);
@@ -507,6 +633,7 @@ async function startControllerRelay(
         }
         if (envelope.t === 'state') onSnapshot(envelope.d);
         else if (envelope.t === 'canvas') onCanvas(envelope.d);
+        else if (envelope.t === 'err') onError(envelope.d.message);
       })
       .catch(() => undefined);
   });
@@ -545,6 +672,18 @@ async function startControllerRelay(
     },
     sendText(value) {
       publish({ t: 'text', d: { text: value } });
+    },
+    sendFile(payload) {
+      if (payload.data.length > RELAY_FILE_MAX_CHARS) {
+        onError('Arquivo grande demais para o relay (limite de ~600 KB).');
+        return;
+      }
+      publish({ t: 'file', d: payload });
+    },
+    sendStroke(next) {
+      const clean = sanitizeStroke(next);
+      if (!clean) return;
+      publish({ t: 'stroke', d: clean });
     },
     leave() {
       window.clearInterval(heartbeat);

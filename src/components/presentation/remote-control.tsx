@@ -1,12 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   startController,
   type ControllerHandle,
   type RemoteCanvasPayload,
   type RemoteCommand,
+  type RemoteFilePayload,
+  type RemoteNetwork,
   type RemoteSnapshot,
   type RemoteStatus,
-  type RemoteNetwork,
+  type RemoteStroke,
+  base64Bytes,
+  remoteFileLimit,
 } from './slide-remote';
 import './remote-control.css';
 
@@ -58,6 +62,35 @@ const ICON_SEND = (
   </svg>
 );
 
+const ICON_FILE = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+    <path d="M14 2v6h6" />
+    <path d="M12 18v-6" />
+    <path d="m9 15 3-3 3 3" />
+  </svg>
+);
+
+const ICON_PEN = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+  </svg>
+);
+
+const DRAW_COLORS = ['#ff3b30', '#ffd60a', '#34c759', '#0a84ff', '#ffffff'] as const;
+const DRAW_WIDTHS = [0.008, 0.016, 0.028] as const;
+const STROKE_THROTTLE_MS = 40;
+
+type DrawEntry = { points: Array<[number, number]>; color: string; width: number };
+
+function formatBytes(size: number): string {
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+
 
 export default function RemoteControl({
   code,
@@ -80,6 +113,18 @@ export default function RemoteControl({
   const [textOpen, setTextOpen] = useState(false);
   const [textValue, setTextValue] = useState('');
   const [textSent, setTextSent] = useState(false);
+  const [fileStatus, setFileStatus] = useState<{ name: string; size: number } | null>(null);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [drawMode, setDrawMode] = useState(false);
+  const [drawColor, setDrawColor] = useState<string>(DRAW_COLORS[0]);
+  const [drawWidth, setDrawWidth] = useState<number>(DRAW_WIDTHS[1]);
+  const surfaceRef = useRef<HTMLCanvasElement | null>(null);
+  const drawing = useRef(false);
+  const currentStroke = useRef<DrawEntry | null>(null);
+  const pendingSegment = useRef<Array<[number, number]>>([]);
+  const lastStrokeSent = useRef(0);
+  const localStrokes = useRef<DrawEntry[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -95,6 +140,9 @@ export default function RemoteControl({
         if (alive) setCanvasData(payload);
       },
       network,
+      (message) => {
+        if (alive) setFileError(message);
+      },
     )
       .then((handle) => {
         if (alive) handleRef.current = handle;
@@ -141,10 +189,15 @@ export default function RemoteControl({
   const progress = total > 0 ? ((index + 1) / total) * 100 : 0;
 
   const onPointerDown = (event: ReactPointerEvent): void => {
+    if (drawMode) return;
     swipe.current = { x: event.clientX, y: event.clientY, active: true };
   };
 
   const onPointerUp = (event: ReactPointerEvent): void => {
+    if (drawMode) {
+      swipe.current.active = false;
+      return;
+    }
     if (!swipe.current.active) return;
     swipe.current.active = false;
     const dx = event.clientX - swipe.current.x;
@@ -209,6 +262,170 @@ export default function RemoteControl({
     return () => window.clearTimeout(id);
   }, [textSent]);
 
+  const pickFile = (): void => {
+    setFileError(null);
+    fileInputRef.current?.click();
+  };
+
+  const sendFileToDesktop = (event: ChangeEvent<HTMLInputElement>): void => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    setFileError(null);
+    const limit = remoteFileLimit(network);
+    if (file.size > limit) {
+      setFileStatus(null);
+      setFileError(`Arquivo grande demais (${formatBytes(file.size)}). Limite: ${formatBytes(limit)}.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const comma = result.indexOf(',');
+      if (comma < 0) {
+        setFileError('Não foi possível ler o arquivo.');
+        return;
+      }
+      const data = result.slice(comma + 1);
+      if (base64Bytes(data) > limit) {
+        setFileStatus(null);
+        setFileError(`Arquivo grande demais. Limite: ${formatBytes(limit)}.`);
+        return;
+      }
+      const payload: RemoteFilePayload = {
+        name: file.name,
+        type: file.type || 'application/octet-stream',
+        data,
+      };
+      handleRef.current?.sendFile(payload);
+      setFileStatus({ name: file.name, size: file.size });
+    };
+    reader.onerror = () => setFileError('Não foi possível ler o arquivo.');
+    reader.readAsDataURL(file);
+  };
+
+  const redrawSurface = useCallback((): void => {
+    const canvas = surfaceRef.current;
+    if (!canvas) return;
+    const context = canvas.getContext('2d');
+    if (!context) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return;
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.round(rect.width * ratio));
+    canvas.height = Math.max(1, Math.round(rect.height * ratio));
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    context.clearRect(0, 0, rect.width, rect.height);
+    context.lineCap = 'round';
+    context.lineJoin = 'round';
+    for (const entry of localStrokes.current) {
+      if (entry.points.length === 0) continue;
+      context.strokeStyle = entry.color;
+      context.fillStyle = entry.color;
+      context.lineWidth = Math.max(1, entry.width * rect.height);
+      if (entry.points.length === 1) {
+        const [px, py] = entry.points[0];
+        context.beginPath();
+        context.arc(px * rect.width, py * rect.height, context.lineWidth / 2, 0, Math.PI * 2);
+        context.fill();
+        continue;
+      }
+      context.beginPath();
+      entry.points.forEach((point, position) => {
+        const x = point[0] * rect.width;
+        const y = point[1] * rect.height;
+        if (position === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      });
+      context.stroke();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!drawMode) return;
+    redrawSurface();
+    const canvas = surfaceRef.current;
+    if (!canvas) return;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => redrawSurface()) : null;
+    observer?.observe(canvas);
+    const onResize = (): void => redrawSurface();
+    window.addEventListener('resize', onResize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', onResize);
+    };
+  }, [drawMode, redrawSurface]);
+
+  const surfacePoint = (event: ReactPointerEvent): [number, number] | null => {
+    const canvas = surfaceRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    return [
+      Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    ];
+  };
+
+  const flushSegment = (final: boolean): void => {
+    if (!drawing.current && !final) return;
+    if (pendingSegment.current.length === 0) return;
+    const now = Date.now();
+    if (!final && now - lastStrokeSent.current < STROKE_THROTTLE_MS) return;
+    const points = pendingSegment.current;
+    pendingSegment.current = [];
+    lastStrokeSent.current = now;
+    const stroke: RemoteStroke = { points, color: drawColor, width: drawWidth };
+    handleRef.current?.sendStroke(stroke);
+  };
+
+  const beginDraw = (event: ReactPointerEvent): void => {
+    event.preventDefault();
+    const point = surfacePoint(event);
+    if (!point) return;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    drawing.current = true;
+    const entry: DrawEntry = { points: [point], color: drawColor, width: drawWidth };
+    currentStroke.current = entry;
+    localStrokes.current.push(entry);
+    pendingSegment.current = [point];
+    lastStrokeSent.current = Date.now();
+    redrawSurface();
+  };
+
+  const moveDraw = (event: ReactPointerEvent): void => {
+    if (!drawing.current) return;
+    event.preventDefault();
+    const point = surfacePoint(event);
+    const entry = currentStroke.current;
+    if (!point || !entry) return;
+    entry.points.push(point);
+    pendingSegment.current.push(point);
+    redrawSurface();
+    flushSegment(false);
+  };
+
+  const endDraw = (): void => {
+    if (!drawing.current) return;
+    drawing.current = false;
+    flushSegment(true);
+    currentStroke.current = null;
+    pendingSegment.current = [];
+  };
+
+  const clearSketch = (): void => {
+    localStrokes.current = [];
+    pendingSegment.current = [];
+    currentStroke.current = null;
+    redrawSurface();
+    handleRef.current?.sendStroke({ points: [], color: drawColor, width: drawWidth, clear: true });
+  };
+
+  const toggleDrawMode = (): void => {
+    endDraw();
+    setDrawMode((active) => !active);
+  };
+
   return (
     <div className="slide-remote" data-connection={status}>
       <header className="slide-remote-head">
@@ -231,6 +448,16 @@ export default function RemoteControl({
         >
           {ICON_NOTES}
           <span>Teleprompter</span>
+        </button>
+        <button
+          type="button"
+          className={'slide-remote-notes-toggle tl-toggle' + (drawMode ? ' is-on' : '')}
+          onClick={toggleDrawMode}
+          aria-pressed={drawMode}
+          aria-controls="tl-panel"
+        >
+          {ICON_PEN}
+          <span>Rabisco</span>
         </button>
         <div className="slide-remote-next" aria-label="Miniatura do próximo slide">
           <span className="slide-remote-next-label">Próximo</span>
@@ -256,7 +483,7 @@ export default function RemoteControl({
       ) : null}
 
       <main
-        className="slide-remote-stage"
+        className={'slide-remote-stage' + (drawMode ? ' is-drawing' : '')}
         onPointerDown={onPointerDown}
         onPointerUp={onPointerUp}
         onPointerCancel={() => {
@@ -271,7 +498,55 @@ export default function RemoteControl({
           {ICON_NEXT}
           <span>Próximo</span>
         </button>
+        {drawMode ? (
+          <canvas
+            ref={surfaceRef}
+            className="tl-surface"
+            aria-label="Área de desenho sobre o slide"
+            onPointerDown={beginDraw}
+            onPointerMove={moveDraw}
+            onPointerUp={endDraw}
+            onPointerCancel={endDraw}
+            onPointerLeave={endDraw}
+            onLostPointerCapture={endDraw}
+          />
+        ) : null}
       </main>
+
+      {drawMode ? (
+        <div id="tl-panel" className="tl-panel" role="group" aria-label="Ferramentas do rabisco">
+          <div className="tl-colors" role="group" aria-label="Cor do rabisco">
+            {DRAW_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                className={'tl-color' + (drawColor === color ? ' is-on' : '')}
+                style={{ background: color }}
+                onClick={() => setDrawColor(color)}
+                aria-label={`Cor ${color}`}
+                aria-pressed={drawColor === color}
+              />
+            ))}
+          </div>
+          <div className="tl-widths" role="group" aria-label="Espessura do rabisco">
+            {DRAW_WIDTHS.map((width, position) => (
+              <button
+                key={width}
+                type="button"
+                className={'tl-width' + (drawWidth === width ? ' is-on' : '')}
+                onClick={() => setDrawWidth(width)}
+                aria-label={`Espessura ${position + 1}`}
+                aria-pressed={drawWidth === width}
+              >
+                <span style={{ width: `${6 + position * 5}px`, height: `${6 + position * 5}px` }} />
+              </button>
+            ))}
+          </div>
+          <button type="button" className="tl-clear" onClick={clearSketch}>
+            Limpar
+          </button>
+        </div>
+      ) : null}
 
       <div className="slide-remote-laser">
         <div
@@ -308,6 +583,26 @@ export default function RemoteControl({
           <span>Enviar texto ou link</span>
         </button>
         {textSent ? <span className="slide-remote-share-ok" role="status">Enviado para o computador</span> : null}
+      </div>
+
+      <div className="rf-row">
+        <button type="button" className="rf-btn" onClick={pickFile}>
+          {ICON_FILE}
+          <span>Enviar arquivo</span>
+        </button>
+        <input ref={fileInputRef} type="file" hidden onChange={sendFileToDesktop} />
+        {fileStatus ? (
+          <span className="rf-meta" role="status">
+            {fileStatus.name} · {formatBytes(fileStatus.size)}
+          </span>
+        ) : (
+          <span className="rf-hint">Máx. {formatBytes(remoteFileLimit(network))}</span>
+        )}
+        {fileError ? (
+          <span className="rf-error" role="alert">
+            {fileError}
+          </span>
+        ) : null}
       </div>
 
       {hasVideo || hasCanvas ? (
