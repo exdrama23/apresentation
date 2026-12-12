@@ -8318,3 +8318,116 @@ html[data-docs-theme="dark"] .concept-error {
     width: 20px;
   }
 }
+
+.presentation-filmstrip {
+  display: none;
+}
+
+@media (min-width: 901px) {
+  .presentation-shell:not(.is-fullscreen) .presentation-body {
+    padding-bottom: 116px;
+  }
+
+  .presentation-dots {
+    display: none;
+  }
+
+  .presentation-filmstrip {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    height: 88px;
+    padding: 10px 20px 10px 380px;
+    border-top: 1px solid var(--thm-border, #1F3A4D);
+    background: rgba(14, 26, 36, 0.96);
+    backdrop-filter: blur(10px);
+  }
+
+  .presentation-shell:not(.is-fullscreen) .presentation-status,
+  .presentation-shell:not(.is-fullscreen) .presentation-status-collapsed {
+    bottom: 24px;
+    left: 20px;
+  }
+
+  .presentation-filmstrip-track {
+    display: flex;
+    flex: 1 1 auto;
+    gap: 10px;
+    min-width: 0;
+    height: 100%;
+    padding-bottom: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    scroll-behavior: smooth;
+  }
+
+  .presentation-thumb {
+    position: relative;
+    flex: 0 0 auto;
+    width: 112px;
+    height: 63px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 7px;
+    background: #101d27;
+    overflow: hidden;
+    cursor: pointer;
+    opacity: 0.68;
+    transition: opacity 140ms ease, border-color 140ms ease, transform 140ms ease;
+  }
+
+  .presentation-thumb:hover {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+
+  .presentation-thumb.is-active {
+    border-color: var(--thm-accent, #7FB2F0);
+    opacity: 1;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--thm-accent, #7FB2F0) 22%, transparent);
+  }
+
+  .presentation-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .presentation-thumb-num {
+    position: absolute;
+    top: 3px;
+    left: 4px;
+    min-width: 16px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(6, 12, 18, 0.72);
+    color: #F2F7FC;
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 1.3;
+    text-align: center;
+  }
+
+  .presentation-shell.is-fullscreen .presentation-filmstrip {
+    display: none;
+  }
+}
+
+@media (max-width: 900px) {
+  .presentation-dots {
+    position: absolute;
+    right: 0;
+    bottom: 62px;
+    left: 0;
+    z-index: 4;
+    max-width: none;
+    padding: 0 16px;
+  }
+}

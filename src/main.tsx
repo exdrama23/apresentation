@@ -11,7 +11,7 @@ import './tokens.css';
 import './views/docs/docs.css';
 import './style.css';
 
-const BUILD_ID = '2026-12-12-4';
+const BUILD_ID = '2026-12-12-5';
 const BUILD_CACHE_KEY = 'aiox-build';
 
 async function clearStaleBuildCache(): Promise<void> {

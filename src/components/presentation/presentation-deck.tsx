@@ -761,6 +761,7 @@ export default function PresentationDeck({
   const [analytics, setAnalytics] = useState<AnalyticsMap>(loadAnalytics);
   const recorder = usePresentationRecorder();
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const filmstripRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const deckFileInputRef = useRef<HTMLInputElement | null>(null);
   const mdFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1203,6 +1204,14 @@ export default function PresentationDeck({
   useEffect(() => {
     if (fullscreen) setStatusCollapsed(true);
   }, [fullscreen]);
+
+  useEffect(() => {
+    const track = filmstripRef.current;
+    const active = track?.querySelector<HTMLElement>('.presentation-thumb.is-active');
+    if (!track || !active) return;
+    const left = active.offsetLeft - track.clientWidth / 2 + active.clientWidth / 2;
+    track.scrollTo({ left: Math.max(0, left), behavior: 'smooth' });
+  }, [index]);
 
   useEffect(() => {
     try {
@@ -3017,6 +3026,24 @@ export default function PresentationDeck({
                   onClick={() => setIndex(position)}
                 />
               ))}
+            </div>
+
+            <div className="presentation-filmstrip" aria-label="Miniaturas dos slides">
+              <div className="presentation-filmstrip-track" ref={filmstripRef}>
+                {deck.map((item, position) => (
+                  <button
+                    key={item.id ?? `${item.src}-${position}`}
+                    type="button"
+                    className={'presentation-thumb' + (position === index ? ' is-active' : '')}
+                    aria-label={`Ir para o slide ${position + 1} de ${total}`}
+                    aria-current={position === index ? 'true' : undefined}
+                    onClick={() => setIndex(position)}
+                  >
+                    <img src={item.src} alt="" loading="lazy" draggable={false} />
+                    <span className="presentation-thumb-num">{position + 1}</span>
+                  </button>
+                ))}
+              </div>
             </div>
 
             {video || diagrams.length > 0 ? (
