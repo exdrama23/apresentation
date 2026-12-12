@@ -2093,8 +2093,8 @@ export default function PresentationDeck({
             data-remote-toggle
             className={'presentation-icon-btn' + (remotePeers > 0 ? ' is-connected' : '')}
             onClick={() => void openRemote()}
-            aria-label={remotePeers > 0 ? 'Controle pelo celular conectado' : 'Controlar pelo celular'}
-            title={remotePeers > 0 ? 'Controle conectado (ver QR)' : 'Controlar pelo celular (QR)'}
+            aria-label={remotePeers > 1 ? `${remotePeers} celulares conectados` : remotePeers > 0 ? 'Controle pelo celular conectado' : 'Controlar pelo celular'}
+            title={remotePeers > 1 ? `${remotePeers} celulares conectados (ver QR)` : remotePeers > 0 ? 'Controle conectado (ver QR)' : 'Controlar pelo celular (QR)'}
             disabled={total === 0}
           >
             {ICON_QR}
@@ -2737,7 +2737,7 @@ export default function PresentationDeck({
               data-state={remoteError ? 'error' : remotePeers > 0 ? 'connected' : 'waiting'}
             >
               <span className="presentation-remote-dot" aria-hidden="true" />
-              {remoteError ?? (remotePeers > 0 ? 'Celular conectado' : 'Aguardando o celular…')}
+              {remoteError ?? (remotePeers > 1 ? `${remotePeers} celulares conectados` : remotePeers === 1 ? 'Celular conectado' : 'Aguardando o celular…')}
             </p>
             {remoteWarning ? (
               <p className="presentation-remote-warn">{remoteWarning}</p>

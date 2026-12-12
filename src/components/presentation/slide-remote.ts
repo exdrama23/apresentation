@@ -14,6 +14,8 @@ export type RemoteCommand =
   | 'canvas-close'
   | 'canvas-request';
 
+export type RemoteCommandEnvelope = RemoteCommand | { cmd: RemoteCommand; from?: string };
+
 export type RemoteSnapshot = {
   index: number;
   total: number;
@@ -27,17 +29,18 @@ export type RemoteSnapshot = {
   nextThumb: string | null;
 };
 
-export type RemoteLaser = { x: number; y: number; on: boolean };
+export type RemoteLaser = { x: number; y: number; on: boolean; from?: string };
 
-export type RemoteText = { text: string };
+export type RemoteText = { text: string; from?: string };
 
-export type RemoteFilePayload = { name: string; type: string; data: string };
+export type RemoteFilePayload = { name: string; type: string; data: string; from?: string };
 
 export type RemoteStroke = {
   points: Array<[number, number]>;
   color: string;
   width: number;
   clear?: boolean;
+  from?: string;
 };
 
 export type RemoteCanvasDiagram = { svg: string; title?: string } | { src: string; title?: string };
@@ -123,17 +126,17 @@ export function applyRelayBrokerFromUrl(search: string): void {
 const RELAY_ROOT = 'aiox-slides-v1';
 
 type RelayEnvelope =
-  | { t: 'cmd'; d: RemoteCommand }
-  | { t: 'state'; d: RemoteSnapshot }
-  | { t: 'canvas'; d: RemoteCanvasPayload }
-  | { t: 'view'; d: RemoteView }
-  | { t: 'laser'; d: RemoteLaser }
-  | { t: 'text'; d: RemoteText }
-  | { t: 'file'; d: RemoteFilePayload }
-  | { t: 'stroke'; d: RemoteStroke }
-  | { t: 'err'; d: { message: string } }
-  | { t: 'hello' }
-  | { t: 'hi' };
+  | { t: 'cmd'; d: RemoteCommand; from?: string }
+  | { t: 'state'; d: RemoteSnapshot; from?: string }
+  | { t: 'canvas'; d: RemoteCanvasPayload; from?: string }
+  | { t: 'view'; d: RemoteView; from?: string }
+  | { t: 'laser'; d: RemoteLaser; from?: string }
+  | { t: 'text'; d: RemoteText; from?: string }
+  | { t: 'file'; d: RemoteFilePayload; from?: string }
+  | { t: 'stroke'; d: RemoteStroke; from?: string }
+  | { t: 'err'; d: { message: string }; from?: string }
+  | { t: 'hello'; d?: undefined; from?: string }
+  | { t: 'hi'; d?: undefined; from?: string };
 
 const RELAY_MAX_CHARS = 900_000;
 const RELAY_FILE_MAX_CHARS = 600_000;
@@ -295,7 +298,7 @@ export async function startHost(
   }
   const { joinRoom } = await import('trystero');
   const room = joinRoom({ appId: APP_ID }, `slides-${code}`);
-  const command = room.makeAction<RemoteCommand>('cmd');
+  const command = room.makeAction<RemoteCommandEnvelope>('cmd');
   const state = room.makeAction<RemoteSnapshot>('state');
   const canvas = room.makeAction<RemoteCanvasPayload>('canvas');
   const view = room.makeAction<RemoteView>('view');
@@ -309,12 +312,13 @@ export async function startHost(
   let peers = 0;
 
   command.onMessage((payload) => {
-    if (typeof payload !== 'string') return;
-    if (payload === 'canvas-request') {
+    const next = typeof payload === 'string' ? payload : payload && typeof payload === 'object' ? payload.cmd : null;
+    if (typeof next !== 'string') return;
+    if (next === 'canvas-request') {
       onCanvasRequest();
       return;
     }
-    onCommand(payload as RemoteCommand);
+    onCommand(next as RemoteCommand);
   });
 
   view.onMessage((payload) => {
@@ -408,7 +412,8 @@ export async function startController(
   }
   const { joinRoom } = await import('trystero');
   const room = joinRoom({ appId: APP_ID }, `slides-${code}`);
-  const command = room.makeAction<RemoteCommand>('cmd');
+  const pid = randomId();
+  const command = room.makeAction<RemoteCommandEnvelope>('cmd');
   const state = room.makeAction<RemoteSnapshot>('state');
   const canvas = room.makeAction<RemoteCanvasPayload>('canvas');
   const view = room.makeAction<RemoteView>('view');
@@ -452,10 +457,10 @@ export async function startController(
 
   return {
     send(next) {
-      void command.send(next).catch(() => undefined);
+      void command.send({ cmd: next, from: pid }).catch(() => undefined);
     },
     requestCanvas() {
-      void command.send('canvas-request').catch(() => undefined);
+      void command.send({ cmd: 'canvas-request', from: pid }).catch(() => undefined);
     },
     sendView(next) {
       void view.send(next).catch(() => undefined);
@@ -464,22 +469,22 @@ export async function startController(
       const now = Date.now();
       if (next.on && now - lastLaser < 50) return;
       lastLaser = now;
-      void laser.send(next).catch(() => undefined);
+      void laser.send({ ...next, from: pid }).catch(() => undefined);
     },
     sendText(value) {
-      void text.send({ text: value }).catch(() => undefined);
+      void text.send({ text: value, from: pid }).catch(() => undefined);
     },
     sendFile(payload) {
       if (payload.data.length > P2P_FILE_MAX_CHARS) {
         onError('Arquivo grande demais (limite de 8 MB).');
         return;
       }
-      void file.send(payload).catch(() => onError('Não foi possível enviar o arquivo.'));
+      void file.send({ ...payload, from: pid }).catch(() => onError('Não foi possível enviar o arquivo.'));
     },
     sendStroke(next) {
       const clean = sanitizeStroke(next);
       if (!clean) return;
-      void stroke.send(clean).catch(() => undefined);
+      void stroke.send({ ...clean, from: pid }).catch(() => undefined);
     },
     leave() {
       void room.leave().catch(() => undefined);
@@ -515,7 +520,16 @@ async function startHostRelay(
 
   let snapshot: RemoteSnapshot | null = null;
   let peers = 0;
-  let lastHello = 0;
+  const peerSeen = new Map<string, number>();
+
+  const touchPeer = (from: string | undefined): void => {
+    const pid = typeof from === 'string' && from ? from : 'anon';
+    peerSeen.set(pid, Date.now());
+    if (peerSeen.size !== peers) {
+      peers = peerSeen.size;
+      onPeers(peers);
+    }
+  };
 
   const publish = (envelope: RelayEnvelope, notifyOverflow = true): void => {
     if (!client.connected) return;
@@ -543,33 +557,25 @@ async function startHostRelay(
     void unseal(key, fromBase64(text))
       .then((envelope) => {
         if (!envelope) return;
+        touchPeer(envelope.from);
         if (envelope.t === 'hello') {
-          lastHello = Date.now();
-          if (peers === 0) {
-            peers = 1;
-            onPeers(1);
-          }
           publish({ t: 'hi' });
           if (snapshot) publish({ t: 'state', d: snapshot });
           return;
         }
         if (envelope.t === 'view') {
-          lastHello = Date.now();
           onView(envelope.d);
           return;
         }
         if (envelope.t === 'laser') {
-          lastHello = Date.now();
           onLaser(envelope.d);
           return;
         }
         if (envelope.t === 'text') {
-          lastHello = Date.now();
           onText(envelope.d);
           return;
         }
         if (envelope.t === 'file') {
-          lastHello = Date.now();
           if (envelope.d.data.length > RELAY_FILE_MAX_CHARS) {
             publish({ t: 'err', d: { message: 'Arquivo grande demais para o relay (limite de ~600 KB).' } }, false);
             return;
@@ -578,13 +584,11 @@ async function startHostRelay(
           return;
         }
         if (envelope.t === 'stroke') {
-          lastHello = Date.now();
           const clean = sanitizeStroke(envelope.d);
           if (clean) onStroke(clean);
           return;
         }
         if (envelope.t === 'cmd') {
-          lastHello = Date.now();
           if (envelope.d === 'canvas-request') onCanvasRequest();
           else onCommand(envelope.d);
         }
@@ -593,14 +597,23 @@ async function startHostRelay(
   });
 
   const presence = window.setInterval(() => {
-    if (peers > 0 && Date.now() - lastHello > 9000) {
-      peers = 0;
-      onPeers(0);
+    const now = Date.now();
+    let changed = false;
+    for (const [pid, seen] of peerSeen) {
+      if (now - seen > 9000) {
+        peerSeen.delete(pid);
+        changed = true;
+      }
+    }
+    if (changed) {
+      peers = peerSeen.size;
+      onPeers(peers);
     }
   }, 3000);
 
   client.on('offline', () => {
-    if (peers > 0) {
+    if (peers > 0 || peerSeen.size > 0) {
+      peerSeen.clear();
       peers = 0;
       onPeers(0);
     }
@@ -658,10 +671,12 @@ async function startControllerRelay(
   let lastView = 0;
   let lastLaser = 0;
   let heartbeat = 0;
+  const pid = randomId();
 
   const publish = (envelope: RelayEnvelope): void => {
     if (!client.connected) return;
-    void seal(key, envelope)
+    const stamped = { ...envelope, from: pid } as RelayEnvelope;
+    void seal(key, stamped)
       .then((bytes) => {
         const text = toBase64(bytes);
         if (text.length > RELAY_MAX_CHARS) return;
