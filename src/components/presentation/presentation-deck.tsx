@@ -33,8 +33,10 @@ import {
   type HostHandle,
   type RemoteCanvasPayload,
   type RemoteCommand,
+  type RemoteLaser,
   type RemoteNetwork,
   type RemoteSnapshot,
+  type RemoteText,
   type RemoteView,
 } from '@/components/presentation/slide-remote';
 import {
@@ -163,6 +165,34 @@ function formatDuration(ms: number): string {
   const seconds = totalSeconds % 60;
   const pad = (value: number): string => String(value).padStart(2, '0');
   return hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+async function writeClipboard(text: string): Promise<void> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+  } catch {
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.setAttribute('readonly', '');
+  area.style.position = 'fixed';
+  area.style.top = '-1000px';
+  area.style.opacity = '0';
+  document.body.appendChild(area);
+  area.select();
+  try {
+    document.execCommand('copy');
+  } catch {
+  }
+  document.body.removeChild(area);
+}
+
+function clampUnit(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(1, Math.max(0, value));
 }
 
 
@@ -410,6 +440,8 @@ export default function PresentationDeck({
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [jumpBuffer, setJumpBuffer] = useState('');
   const [laserOn, setLaserOn] = useState(false);
+  const [remoteText, setRemoteText] = useState<string | null>(null);
+  const [nextThumb, setNextThumb] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
   const [theme, setTheme] = useState<ThemeId>(loadTheme);
@@ -446,6 +478,10 @@ export default function PresentationDeck({
     elapsedMs: number;
   }>({ items: [], index: 0, total: 0, auto: false, elapsedMs: 0 });
   const laserRef = useRef<HTMLDivElement | null>(null);
+  const remoteLaserRef = useRef<HTMLDivElement | null>(null);
+  const nextThumbRef = useRef<string | null>(null);
+  const remoteLaserTimer = useRef<number | null>(null);
+  const remoteTextTimer = useRef<number | null>(null);
 
   deckRef.current = deck;
 
@@ -784,6 +820,88 @@ export default function PresentationDeck({
     return () => document.removeEventListener('pointermove', move);
   }, [laserOn]);
 
+  useEffect(() => {
+    const next = deck[index + 1];
+    nextThumbRef.current = null;
+    setNextThumb(null);
+    if (!next?.src) return;
+    let alive = true;
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      if (!alive) return;
+      try {
+        const width = 320;
+        const height = 200;
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const context = canvas.getContext('2d');
+        if (!context || image.naturalWidth === 0 || image.naturalHeight === 0) return;
+        context.fillStyle = '#0b1118';
+        context.fillRect(0, 0, width, height);
+        const ratio = Math.min(width / image.naturalWidth, height / image.naturalHeight);
+        const drawWidth = image.naturalWidth * ratio;
+        const drawHeight = image.naturalHeight * ratio;
+        context.drawImage(
+          image,
+          (width - drawWidth) / 2,
+          (height - drawHeight) / 2,
+          drawWidth,
+          drawHeight,
+        );
+        const url = canvas.toDataURL('image/jpeg', 0.6);
+        nextThumbRef.current = url;
+        setNextThumb(url);
+      } catch {
+        nextThumbRef.current = null;
+        setNextThumb(null);
+      }
+    };
+    image.onerror = () => {
+      if (!alive) return;
+      nextThumbRef.current = null;
+      setNextThumb(null);
+    };
+    image.src = next.src;
+    return () => {
+      alive = false;
+      image.onload = null;
+      image.onerror = null;
+    };
+  }, [index, deck]);
+
+  const applyRemoteLaser = useCallback((laser: RemoteLaser): void => {
+    if (remoteLaserTimer.current !== null) window.clearTimeout(remoteLaserTimer.current);
+    const node = remoteLaserRef.current;
+    if (!laser.on) {
+      if (node) node.style.opacity = '0';
+      return;
+    }
+    if (node) {
+      node.style.left = `${clampUnit(laser.x) * 100}%`;
+      node.style.top = `${clampUnit(laser.y) * 100}%`;
+      node.style.opacity = '1';
+    }
+    remoteLaserTimer.current = window.setTimeout(() => {
+      remoteLaserTimer.current = null;
+      const dot = remoteLaserRef.current;
+      if (dot) dot.style.opacity = '0';
+    }, 2000);
+  }, []);
+
+  const applyRemoteText = useCallback((payload: RemoteText): void => {
+    const value = payload.text.slice(0, 2000);
+    if (!value.trim()) return;
+    void writeClipboard(value);
+    setRemoteText(value);
+    if (remoteTextTimer.current !== null) window.clearTimeout(remoteTextTimer.current);
+    remoteTextTimer.current = window.setTimeout(() => {
+      remoteTextTimer.current = null;
+      setRemoteText(null);
+    }, 8000);
+  }, []);
+
   const enterFullscreen = useCallback(() => {
     const el = bodyRef.current;
     if (!el) return;
@@ -934,23 +1052,30 @@ export default function PresentationDeck({
     else pendingView.current = null;
   }, [canvasOpen, sendCanvasPayload]);
 
+  const buildRemoteSnapshot = useCallback((): RemoteSnapshot => ({
+    index,
+    total,
+    auto: prefs.auto,
+    video: !!currentItem?.video,
+    videoOpen: playerOpen,
+    canvas: (currentItem?.diagrams?.length ?? 0) > 0,
+    canvasOpen: canvasOpen && (currentItem?.diagrams?.length ?? 0) > 0,
+    title: currentItem?.title ?? null,
+    notes: currentItem?.caption ?? null,
+    nextThumb: nextThumbRef.current,
+  }), [index, total, prefs.auto, currentItem, playerOpen, canvasOpen]);
+
   useEffect(() => {
-    remoteHost.current?.update({
-      index,
-      total,
-      auto: prefs.auto,
-      video: !!currentItem?.video,
-      videoOpen: playerOpen,
-      canvas: (currentItem?.diagrams?.length ?? 0) > 0,
-      canvasOpen: canvasOpen && (currentItem?.diagrams?.length ?? 0) > 0,
-    });
-  }, [index, total, prefs.auto, currentItem, playerOpen, canvasOpen]);
+    remoteHost.current?.update(buildRemoteSnapshot());
+  }, [buildRemoteSnapshot, nextThumb]);
 
   
   useEffect(() => {
     return () => {
       remoteHost.current?.leave();
       remoteHost.current = null;
+      if (remoteLaserTimer.current !== null) window.clearTimeout(remoteLaserTimer.current);
+      if (remoteTextTimer.current !== null) window.clearTimeout(remoteTextTimer.current);
     };
   }, []);
 
@@ -976,22 +1101,16 @@ export default function PresentationDeck({
           setRemotePeers,
           () => remoteCanvas.current(),
           (view) => remoteView.current(view),
+          applyRemoteLaser,
+          applyRemoteText,
           network,
         );
-        remoteHost.current.update({
-          index,
-          total,
-          auto: prefs.auto,
-          video: !!currentItem?.video,
-          videoOpen: playerOpen,
-          canvas: (currentItem?.diagrams?.length ?? 0) > 0,
-          canvasOpen: canvasOpen && (currentItem?.diagrams?.length ?? 0) > 0,
-        });
+        remoteHost.current.update(buildRemoteSnapshot());
       } catch {
         setRemoteError('Não foi possível iniciar o controle. Verifique a conexão.');
       }
     },
-    [index, total, prefs.auto, currentItem, playerOpen, canvasOpen],
+    [applyRemoteLaser, applyRemoteText, buildRemoteSnapshot],
   );
 
   const openRemote = useCallback((): void => {
@@ -2099,6 +2218,26 @@ export default function PresentationDeck({
         ) : null}
 
         {laserOn ? <div ref={laserRef} className="pres-laser" aria-hidden="true" /> : null}
+
+        <div ref={remoteLaserRef} className="pres-remote-laser" aria-hidden="true" />
+
+        {remoteText ? (
+          <div className="pres-remote-text" role="status" aria-live="polite">
+            <span className="pres-remote-text-label">Texto recebido do celular</span>
+            <span className="pres-remote-text-body">
+              {remoteText.length > 180 ? `${remoteText.slice(0, 180)}…` : remoteText}
+            </span>
+            <span className="pres-remote-text-hint">Cole com Ctrl+V onde precisar.</span>
+            <button
+              type="button"
+              className="pres-remote-text-close"
+              onClick={() => setRemoteText(null)}
+              aria-label="Fechar aviso"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
 
         {jumpBuffer ? (
           <div className="pres-jump" role="status">

@@ -44,6 +44,20 @@ const ICON_CANVAS = (
   </svg>
 );
 
+const ICON_NOTES = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M6 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" />
+    <path d="M8 8h8M8 12h8M8 16h5" />
+  </svg>
+);
+
+const ICON_SEND = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="m22 2-7 20-4-9-9-4Z" />
+    <path d="M22 2 11 13" />
+  </svg>
+);
+
 
 export default function RemoteControl({
   code,
@@ -57,6 +71,15 @@ export default function RemoteControl({
   const [canvasData, setCanvasData] = useState<RemoteCanvasPayload | null>(null);
   const handleRef = useRef<ControllerHandle | null>(null);
   const swipe = useRef({ x: 0, y: 0, active: false });
+  const padRef = useRef<HTMLDivElement | null>(null);
+  const padActive = useRef(false);
+  const padLast = useRef({ x: 0, y: 0 });
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [laserOn, setLaserOn] = useState(false);
+  const [laserPoint, setLaserPoint] = useState<{ x: number; y: number } | null>(null);
+  const [textOpen, setTextOpen] = useState(false);
+  const [textValue, setTextValue] = useState('');
+  const [textSent, setTextSent] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -130,6 +153,62 @@ export default function RemoteControl({
     send(dx < 0 ? 'next' : 'prev');
   };
 
+  const padPoint = (event: ReactPointerEvent): { x: number; y: number } | null => {
+    const pad = padRef.current;
+    if (!pad) return null;
+    const rect = pad.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return null;
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+    };
+  };
+
+  const startLaser = (event: ReactPointerEvent): void => {
+    event.preventDefault();
+    padActive.current = true;
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setLaserOn(true);
+    const point = padPoint(event);
+    if (!point) return;
+    padLast.current = point;
+    setLaserPoint(point);
+    handleRef.current?.sendLaser({ ...point, on: true });
+  };
+
+  const moveLaser = (event: ReactPointerEvent): void => {
+    if (!padActive.current) return;
+    event.preventDefault();
+    const point = padPoint(event);
+    if (!point) return;
+    padLast.current = point;
+    setLaserPoint(point);
+    handleRef.current?.sendLaser({ ...point, on: true });
+  };
+
+  const stopLaser = (): void => {
+    if (!padActive.current) return;
+    padActive.current = false;
+    setLaserOn(false);
+    setLaserPoint(null);
+    handleRef.current?.sendLaser({ ...padLast.current, on: false });
+  };
+
+  const sendTextToDesktop = (): void => {
+    const value = textValue.trim();
+    if (!value) return;
+    handleRef.current?.sendText(value);
+    setTextValue('');
+    setTextOpen(false);
+    setTextSent(true);
+  };
+
+  useEffect(() => {
+    if (!textSent) return;
+    const id = window.setTimeout(() => setTextSent(false), 2600);
+    return () => window.clearTimeout(id);
+  }, [textSent]);
+
   return (
     <div className="slide-remote" data-connection={status}>
       <header className="slide-remote-head">
@@ -141,6 +220,40 @@ export default function RemoteControl({
       <div className="slide-remote-progress" aria-hidden="true">
         <span style={{ width: `${progress}%` }} />
       </div>
+
+      <div className="slide-remote-tools">
+        <button
+          type="button"
+          className={'slide-remote-notes-toggle' + (notesOpen ? ' is-on' : '')}
+          onClick={() => setNotesOpen((open) => !open)}
+          aria-expanded={notesOpen}
+          aria-controls="slide-remote-notes"
+        >
+          {ICON_NOTES}
+          <span>Teleprompter</span>
+        </button>
+        <div className="slide-remote-next" aria-label="Miniatura do próximo slide">
+          <span className="slide-remote-next-label">Próximo</span>
+          {snapshot?.nextThumb ? (
+            <img
+              className="slide-remote-next-img"
+              src={snapshot.nextThumb}
+              alt="Miniatura do próximo slide"
+            />
+          ) : (
+            <span className="slide-remote-next-empty" aria-hidden="true">—</span>
+          )}
+        </div>
+      </div>
+
+      {notesOpen ? (
+        <section id="slide-remote-notes" className="slide-remote-notes" aria-label="Teleprompter">
+          <p className="slide-remote-notes-title">{snapshot?.title ?? 'Sem título'}</p>
+          <div className="slide-remote-notes-body">
+            {snapshot?.notes ? snapshot.notes : <span className="is-empty">Sem notas neste slide.</span>}
+          </div>
+        </section>
+      ) : null}
 
       <main
         className="slide-remote-stage"
@@ -159,6 +272,43 @@ export default function RemoteControl({
           <span>Próximo</span>
         </button>
       </main>
+
+      <div className="slide-remote-laser">
+        <div
+          ref={padRef}
+          className={'slide-remote-pad' + (laserOn ? ' is-active' : '')}
+          role="application"
+          aria-label="Laser: arraste o dedo para mover o ponto no computador"
+          onPointerDown={startLaser}
+          onPointerMove={moveLaser}
+          onPointerUp={stopLaser}
+          onPointerCancel={stopLaser}
+          onPointerLeave={stopLaser}
+          onLostPointerCapture={stopLaser}
+        >
+          <span className="slide-remote-pad-label">{laserOn ? 'Laser ativo' : 'Laser · arraste aqui'}</span>
+          {laserPoint ? (
+            <span
+              className="slide-remote-pad-dot"
+              aria-hidden="true"
+              style={{ left: `${laserPoint.x * 100}%`, top: `${laserPoint.y * 100}%` }}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      <div className="slide-remote-share">
+        <button
+          type="button"
+          className={'slide-remote-share-btn' + (textOpen ? ' is-on' : '')}
+          onClick={() => setTextOpen((open) => !open)}
+          aria-expanded={textOpen}
+        >
+          {ICON_SEND}
+          <span>Enviar texto ou link</span>
+        </button>
+        {textSent ? <span className="slide-remote-share-ok" role="status">Enviado para o computador</span> : null}
+      </div>
 
       {hasVideo || hasCanvas ? (
         <div className={'slide-remote-actions' + (hasVideo && hasCanvas ? ' two' : '')}>
@@ -196,6 +346,43 @@ export default function RemoteControl({
         <button type="button" onClick={() => send('last')}>Fim</button>
         <button type="button" className="is-danger" onClick={() => send('close')}>Sair</button>
       </footer>
+
+      {textOpen ? (
+        <div className="slide-remote-textpanel" role="dialog" aria-label="Enviar texto para o computador">
+          <label className="slide-remote-textpanel-label" htmlFor="slide-remote-text-input">
+            Cole um texto ou link para copiar no computador
+          </label>
+          <textarea
+            id="slide-remote-text-input"
+            className="slide-remote-textpanel-input"
+            value={textValue}
+            onChange={(event) => setTextValue(event.currentTarget.value)}
+            rows={3}
+            maxLength={2000}
+            placeholder="https://…"
+            autoFocus
+          />
+          <div className="slide-remote-textpanel-actions">
+            <button
+              type="button"
+              className="is-primary"
+              onClick={sendTextToDesktop}
+              disabled={!textValue.trim()}
+            >
+              Enviar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTextOpen(false);
+                setTextValue('');
+              }}
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {canvasOpen && canvasData ? (
         <Suspense fallback={null}>

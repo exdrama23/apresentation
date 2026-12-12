@@ -18,15 +18,18 @@ export type RemoteSnapshot = {
   index: number;
   total: number;
   auto: boolean;
-  
   video: boolean;
-  
   videoOpen: boolean;
-  
   canvas: boolean;
-  
   canvasOpen: boolean;
+  title: string | null;
+  notes: string | null;
+  nextThumb: string | null;
 };
+
+export type RemoteLaser = { x: number; y: number; on: boolean };
+
+export type RemoteText = { text: string };
 
 export type RemoteCanvasDiagram = { svg: string; title?: string } | { src: string; title?: string };
 
@@ -60,6 +63,8 @@ type RelayEnvelope =
   | { t: 'state'; d: RemoteSnapshot }
   | { t: 'canvas'; d: RemoteCanvasPayload }
   | { t: 'view'; d: RemoteView }
+  | { t: 'laser'; d: RemoteLaser }
+  | { t: 'text'; d: RemoteText }
   | { t: 'hello' }
   | { t: 'hi' };
 
@@ -159,10 +164,12 @@ export async function startHost(
   onPeers: (count: number) => void,
   onCanvasRequest: () => void,
   onView: (view: RemoteView) => void,
+  onLaser: (laser: RemoteLaser) => void = () => undefined,
+  onText: (payload: RemoteText) => void = () => undefined,
   network: RemoteNetwork = 'local',
 ): Promise<HostHandle> {
   if (network === 'relay') {
-    return startHostRelay(code, onCommand, onPeers, onCanvasRequest, onView);
+    return startHostRelay(code, onCommand, onPeers, onCanvasRequest, onView, onLaser, onText);
   }
   const { joinRoom } = await import('trystero');
   const room = joinRoom({ appId: APP_ID }, `slides-${code}`);
@@ -170,6 +177,8 @@ export async function startHost(
   const state = room.makeAction<RemoteSnapshot>('state');
   const canvas = room.makeAction<RemoteCanvasPayload>('canvas');
   const view = room.makeAction<RemoteView>('view');
+  const laser = room.makeAction<RemoteLaser>('laser');
+  const text = room.makeAction<RemoteText>('text');
 
   let snapshot: RemoteSnapshot | null = null;
   let peers = 0;
@@ -185,6 +194,20 @@ export async function startHost(
 
   view.onMessage((payload) => {
     if (payload && typeof payload === 'object') onView(payload as RemoteView);
+  });
+
+  laser.onMessage((payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const next = payload as RemoteLaser;
+    if (!Number.isFinite(next.x) || !Number.isFinite(next.y)) return;
+    onLaser({ x: next.x, y: next.y, on: !!next.on });
+  });
+
+  text.onMessage((payload) => {
+    if (!payload || typeof payload !== 'object') return;
+    const next = payload as RemoteText;
+    if (typeof next.text !== 'string') return;
+    onText({ text: next.text });
   });
 
   room.onPeerJoin(() => {
@@ -222,6 +245,8 @@ export type ControllerHandle = {
   send: (command: RemoteCommand) => void;
   requestCanvas: () => void;
   sendView: (view: RemoteView) => void;
+  sendLaser: (laser: RemoteLaser) => void;
+  sendText: (text: string) => void;
   leave: () => void;
 };
 
@@ -243,8 +268,11 @@ export async function startController(
   const state = room.makeAction<RemoteSnapshot>('state');
   const canvas = room.makeAction<RemoteCanvasPayload>('canvas');
   const view = room.makeAction<RemoteView>('view');
+  const laser = room.makeAction<RemoteLaser>('laser');
+  const text = room.makeAction<RemoteText>('text');
 
   let peers = 0;
+  let lastLaser = 0;
 
   state.onMessage((payload) => {
     if (payload && typeof payload === 'object') onSnapshot(payload as RemoteSnapshot);
@@ -280,6 +308,15 @@ export async function startController(
     sendView(next) {
       void view.send(next).catch(() => undefined);
     },
+    sendLaser(next) {
+      const now = Date.now();
+      if (next.on && now - lastLaser < 50) return;
+      lastLaser = now;
+      void laser.send(next).catch(() => undefined);
+    },
+    sendText(value) {
+      void text.send({ text: value }).catch(() => undefined);
+    },
     leave() {
       void room.leave().catch(() => undefined);
     },
@@ -297,6 +334,8 @@ async function startHostRelay(
   onPeers: (count: number) => void,
   onCanvasRequest: () => void,
   onView: (view: RemoteView) => void,
+  onLaser: (laser: RemoteLaser) => void,
+  onText: (payload: RemoteText) => void,
 ): Promise<HostHandle> {
   const { connect } = await import('mqtt');
   const { key, channel } = await relaySession(code);
@@ -348,6 +387,16 @@ async function startHostRelay(
         if (envelope.t === 'view') {
           lastHello = Date.now();
           onView(envelope.d);
+          return;
+        }
+        if (envelope.t === 'laser') {
+          lastHello = Date.now();
+          onLaser(envelope.d);
+          return;
+        }
+        if (envelope.t === 'text') {
+          lastHello = Date.now();
+          onText(envelope.d);
           return;
         }
         if (envelope.t === 'cmd') {
@@ -422,6 +471,7 @@ async function startControllerRelay(
 
   let connected = false;
   let lastView = 0;
+  let lastLaser = 0;
   let heartbeat = 0;
 
   const publish = (envelope: RelayEnvelope): void => {
@@ -486,6 +536,15 @@ async function startControllerRelay(
       if (now - lastView < 110) return;
       lastView = now;
       publish({ t: 'view', d: view });
+    },
+    sendLaser(laser) {
+      const now = Date.now();
+      if (laser.on && now - lastLaser < 50) return;
+      lastLaser = now;
+      publish({ t: 'laser', d: laser });
+    },
+    sendText(value) {
+      publish({ t: 'text', d: { text: value } });
     },
     leave() {
       window.clearInterval(heartbeat);
