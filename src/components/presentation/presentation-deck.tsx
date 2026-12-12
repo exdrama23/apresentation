@@ -258,9 +258,13 @@ function loadPrefs(): Prefs {
 
 
 
-const COUNTDOWN_OPTIONS = [0, 5, 10, 15] as const;
-type CountdownMinutes = (typeof COUNTDOWN_OPTIONS)[number];
-const COUNTDOWN_STORAGE = 'slides-countdown-min';
+const TIMER_STORAGE = 'slides-timer-config';
+const TIMER_MIN_MINUTES = 1;
+const TIMER_MAX_MINUTES = 180;
+const TIMER_PRESETS = [5, 10, 15, 25, 45] as const;
+type TimerMode = 'up' | 'down';
+type TimerConfig = { enabled: boolean; mode: TimerMode; minutes: number };
+const DEFAULT_TIMER_CONFIG: TimerConfig = { enabled: false, mode: 'up', minutes: 10 };
 const JUMP_MAX_DIGITS = 4;
 
 type ExportKind = 'pdf' | 'png' | 'pptx' | 'html';
@@ -272,18 +276,23 @@ const EXPORT_LABELS: Record<ExportKind, string> = {
   html: 'HTML',
 };
 
-function isCountdown(value: number): value is CountdownMinutes {
-  return (COUNTDOWN_OPTIONS as readonly number[]).includes(value);
-}
-
-function loadCountdown(): CountdownMinutes {
+function loadTimerConfig(): TimerConfig {
   try {
-    const stored = Number(localStorage.getItem(COUNTDOWN_STORAGE));
-    if (isCountdown(stored)) return stored;
+    const raw = localStorage.getItem(TIMER_STORAGE);
+    if (!raw) return DEFAULT_TIMER_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<TimerConfig>;
+    const mode: TimerMode = parsed.mode === 'down' ? 'down' : 'up';
+    const minutes = Number(parsed.minutes);
+    return {
+      enabled: parsed.enabled === true,
+      mode,
+      minutes: Number.isFinite(minutes)
+        ? Math.min(TIMER_MAX_MINUTES, Math.max(TIMER_MIN_MINUTES, Math.round(minutes)))
+        : DEFAULT_TIMER_CONFIG.minutes,
+    };
   } catch {
-    
+    return DEFAULT_TIMER_CONFIG;
   }
-  return 0;
 }
 
 
@@ -722,7 +731,6 @@ export default function PresentationDeck({
   const [pollDraftOptions, setPollDraftOptions] = useState<string[]>(['', '']);
   const [remoteCaps, setRemoteCaps] = useState<RemoteCapabilities>(loadRemoteCaps);
   const [remoteOptionsOpen, setRemoteOptionsOpen] = useState(false);
-  const [statusCollapsed, setStatusCollapsed] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
       if (window.innerWidth < 900) return true;
@@ -754,7 +762,10 @@ export default function PresentationDeck({
   const [nextThumb, setNextThumb] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
-  const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
+  const [timerConfig, setTimerConfig] = useState<TimerConfig>(loadTimerConfig);
+  const [timerDraftMode, setTimerDraftMode] = useState<TimerMode>(timerConfig.mode);
+  const [timerDraftMinutes, setTimerDraftMinutes] = useState<number>(timerConfig.minutes);
+  const [timerOpen, setTimerOpen] = useState(false);
   const [theme, setTheme] = useState<ThemeId>(loadTheme);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [metricsOpen, setMetricsOpen] = useState(false);
@@ -1106,11 +1117,22 @@ export default function PresentationDeck({
 
   useEffect(() => {
     try {
-      localStorage.setItem(COUNTDOWN_STORAGE, String(countdownMin));
+      localStorage.setItem(TIMER_STORAGE, JSON.stringify(timerConfig));
     } catch {
-      
+
     }
-  }, [countdownMin]);
+  }, [timerConfig]);
+
+  useEffect(() => {
+    if (!timerConfig.enabled || timerConfig.mode !== 'down' || !timerRunning) return;
+    const total = timerConfig.minutes * 60_000;
+    if (elapsedMs >= total) {
+      timerBaseRef.current = total;
+      timerStartedRef.current = null;
+      setElapsedMs(total);
+      setTimerRunning(false);
+    }
+  }, [elapsedMs, timerConfig, timerRunning]);
 
   
   
@@ -1200,10 +1222,6 @@ export default function PresentationDeck({
     onChange();
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
-
-  useEffect(() => {
-    if (fullscreen) setStatusCollapsed(true);
-  }, [fullscreen]);
 
   useEffect(() => {
     const track = filmstripRef.current;
@@ -1528,11 +1546,32 @@ export default function PresentationDeck({
     );
   }, []);
 
-  const cycleCountdown = useCallback((): void => {
-    setCountdownMin((current) => {
-      const at = COUNTDOWN_OPTIONS.indexOf(current);
-      return COUNTDOWN_OPTIONS[(at + 1) % COUNTDOWN_OPTIONS.length];
-    });
+  const openTimer = useCallback((): void => {
+    setTimerDraftMode(timerConfig.mode);
+    setTimerDraftMinutes(timerConfig.minutes);
+    setTimerOpen(true);
+  }, [timerConfig]);
+
+  const applyTimer = useCallback((): void => {
+    const minutes = Math.min(
+      TIMER_MAX_MINUTES,
+      Math.max(TIMER_MIN_MINUTES, Math.round(timerDraftMinutes || DEFAULT_TIMER_CONFIG.minutes)),
+    );
+    timerBaseRef.current = 0;
+    timerStartedRef.current = null;
+    setElapsedMs(0);
+    setTimerRunning(false);
+    setTimerConfig({ enabled: true, mode: timerDraftMode, minutes });
+    setTimerOpen(false);
+  }, [timerDraftMode, timerDraftMinutes]);
+
+  const disableTimer = useCallback((): void => {
+    timerBaseRef.current = 0;
+    timerStartedRef.current = null;
+    setElapsedMs(0);
+    setTimerRunning(false);
+    setTimerConfig((current) => ({ ...current, enabled: false }));
+    setTimerOpen(false);
   }, []);
 
   const toggleTimer = useCallback((): void => {
@@ -1544,10 +1583,14 @@ export default function PresentationDeck({
       setTimerRunning(false);
       return;
     }
+    const total = timerConfig.mode === 'down' ? timerConfig.minutes * 60_000 : 0;
+    if (total > 0 && timerBaseRef.current >= total) {
+      timerBaseRef.current = 0;
+    }
     timerStartedRef.current = Date.now();
     setElapsedMs(timerBaseRef.current);
     setTimerRunning(true);
-  }, [timerRunning]);
+  }, [timerRunning, timerConfig]);
 
   const resetTimer = useCallback((): void => {
     timerBaseRef.current = 0;
@@ -1971,6 +2014,14 @@ export default function PresentationDeck({
         return;
       }
 
+      if (timerOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setTimerOpen(false);
+        }
+        return;
+      }
+
       if (themeMenuOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -2169,6 +2220,7 @@ export default function PresentationDeck({
     revealOpen,
     runnerOpen,
     metricsOpen,
+    timerOpen,
     themeMenuOpen,
     audienceOpen,
     flushCurrentStats,
@@ -2433,16 +2485,17 @@ export default function PresentationDeck({
       ? 'Você está em localhost. Abra o site pelo IP da rede (ex.: http://192.168.x.x:3000) para o celular acessar.'
       : null;
 
-  const countdownMs = countdownMin * 60_000;
-  const countdownRemaining = countdownMs - elapsedMs;
-  const countdownOver = countdownMin > 0 && countdownRemaining <= 0;
+  const timerTotalMs = timerConfig.mode === 'down' ? timerConfig.minutes * 60_000 : 0;
+  const timerRemaining = timerTotalMs - elapsedMs;
+  const timerOver = timerConfig.mode === 'down' && timerRemaining <= 0;
   const timerLabel =
-    countdownMin > 0 ? formatClock(countdownRemaining) : formatClock(elapsedMs);
+    timerConfig.mode === 'down'
+      ? formatClock(Math.max(0, timerRemaining))
+      : formatClock(elapsedMs);
   const timerTitle =
-    countdownMin > 0
-      ? `Contagem regressiva de ${countdownMin} min — clique para alternar (desligada, 5, 10, 15)`
-      : 'Tempo decorrido — clique para definir contagem regressiva (5, 10, 15 min)';
-  const progress = total > 0 ? ((index + 1) / total) * 100 : 0;
+    timerConfig.mode === 'down'
+      ? `Temporizador de ${timerConfig.minutes} min`
+      : 'Cronômetro crescente';
 
   const copySlideLink = (): void => {
     const link = `${window.location.origin}${window.location.pathname}#slide=${index + 1}`;
@@ -2703,6 +2756,19 @@ export default function PresentationDeck({
             <h2 id="studio-tools" className="studio-group-title">
               Ferramentas
             </h2>
+            <SidebarAction
+              icon={ICON_CLOCK}
+              label="Cronômetro"
+              hint={
+                timerConfig.enabled
+                  ? timerConfig.mode === 'down'
+                    ? `Temporizador ativo · ${timerConfig.minutes} min`
+                    : 'Cronômetro crescente ativo'
+                  : 'Cronômetro ou temporizador'
+              }
+              onClick={openTimer}
+              active={timerConfig.enabled}
+            />
             <SidebarAction
               icon={ICON_WHITEBOARD}
               label="Quadro branco"
@@ -3166,69 +3232,46 @@ export default function PresentationDeck({
           </div>
         ) : null}
 
-        {ready && !restoring && total > 0 ? (
-          statusCollapsed ? (
+        {ready && !restoring && timerConfig.enabled ? (
+          <div className={'presentation-status' + (timerOver ? ' is-over' : '')} aria-live="off">
             <button
               type="button"
-              className={'presentation-status-collapsed' + (countdownOver ? ' is-over' : '')}
-              onClick={() => setStatusCollapsed(false)}
-              title="Mostrar cronômetro e progresso"
-              aria-label="Mostrar cronômetro e progresso"
+              className={'presentation-timer-toggle' + (timerRunning ? ' is-running' : '')}
+              onClick={toggleTimer}
+              title={timerRunning ? 'Pausar' : 'Iniciar'}
+              aria-label={timerRunning ? 'Pausar' : 'Iniciar'}
+              aria-pressed={timerRunning}
+            >
+              {timerRunning ? ICON_PAUSE : ICON_PLAY}
+            </button>
+            <span
+              className={'presentation-status-timer' + (timerOver ? ' is-over' : '') + (timerRunning ? '' : ' is-paused')}
+              title={timerTitle}
             >
               {ICON_CLOCK}
-              <span>{timerLabel}</span>
-              <b>{index + 1}/{total}</b>
+              {timerLabel}
+            </span>
+            {elapsedMs > 0 ? (
+              <button
+                type="button"
+                className="presentation-timer-reset"
+                onClick={resetTimer}
+                title="Zerar"
+                aria-label="Zerar"
+              >
+                {ICON_RESET}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="presentation-timer-close"
+              onClick={disableTimer}
+              title="Desativar cronômetro"
+              aria-label="Desativar cronômetro"
+            >
+              ×
             </button>
-          ) : (
-            <div className="presentation-status" aria-live="off">
-              <button
-                type="button"
-                className={'presentation-timer-toggle' + (timerRunning ? ' is-running' : '')}
-                onClick={toggleTimer}
-                title={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
-                aria-label={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
-                aria-pressed={timerRunning}
-              >
-                {timerRunning ? ICON_PAUSE : ICON_PLAY}
-              </button>
-              <button
-                type="button"
-                className={'presentation-status-timer' + (countdownOver ? ' is-over' : '') + (timerRunning ? '' : ' is-paused')}
-                onClick={cycleCountdown}
-                title={timerTitle}
-                aria-label={timerTitle}
-              >
-                {ICON_CLOCK}
-                {timerLabel}
-              </button>
-              {elapsedMs > 0 ? (
-                <button
-                  type="button"
-                  className="presentation-timer-reset"
-                  onClick={resetTimer}
-                  title="Zerar cronômetro"
-                  aria-label="Zerar cronômetro"
-                >
-                  {ICON_RESET}
-                </button>
-              ) : null}
-              <div className="presentation-progress" aria-hidden="true">
-                <span className="presentation-progress-fill" style={{ width: `${progress}%` }} />
-              </div>
-              <span className="presentation-status-count">
-                {index + 1} / {total}
-              </span>
-              <button
-                type="button"
-                className="presentation-status-collapse"
-                onClick={() => setStatusCollapsed(true)}
-                title="Minimizar cronômetro"
-                aria-label="Minimizar cronômetro"
-              >
-                −
-              </button>
-            </div>
-          )
+          </div>
         ) : null}
 
         {overlayMode ? (
@@ -3359,6 +3402,97 @@ export default function PresentationDeck({
                 <p className="sta-note">Tempo acumulado neste navegador.</p>
                 <button type="button" className="sta-reset" onClick={resetAnalytics}>
                   Zerar estatísticas
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {timerOpen ? (
+          <div
+            className="sta-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Configurar cronômetro"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setTimerOpen(false);
+            }}
+          >
+            <div className="sta-card tmr-card">
+              <div className="sta-head">
+                <div>
+                  <p className="sta-kicker">Tempo</p>
+                  <h2 className="sta-title">Cronômetro</h2>
+                </div>
+                <button
+                  type="button"
+                  className="sta-close"
+                  onClick={() => setTimerOpen(false)}
+                  aria-label="Fechar"
+                >
+                  ×
+                </button>
+              </div>
+              <div className="tmr-body">
+                <div className="tmr-modes" role="radiogroup" aria-label="Tipo de contagem">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={timerDraftMode === 'up'}
+                    className={'tmr-mode' + (timerDraftMode === 'up' ? ' is-active' : '')}
+                    onClick={() => setTimerDraftMode('up')}
+                  >
+                    <strong>Cronômetro</strong>
+                    <span>Começa em 0 e conta para cima.</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={timerDraftMode === 'down'}
+                    className={'tmr-mode' + (timerDraftMode === 'down' ? ' is-active' : '')}
+                    onClick={() => setTimerDraftMode('down')}
+                  >
+                    <strong>Temporizador</strong>
+                    <span>Define um tempo e conta para baixo.</span>
+                  </button>
+                </div>
+
+                {timerDraftMode === 'down' ? (
+                  <div className="tmr-minutes">
+                    <label htmlFor="tmr-minutes">Minutos</label>
+                    <input
+                      id="tmr-minutes"
+                      type="number"
+                      min={TIMER_MIN_MINUTES}
+                      max={TIMER_MAX_MINUTES}
+                      value={timerDraftMinutes}
+                      onChange={(event) => setTimerDraftMinutes(Number(event.currentTarget.value))}
+                    />
+                    <div className="tmr-presets">
+                      {TIMER_PRESETS.map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          className={'tmr-preset' + (timerDraftMinutes === value ? ' is-active' : '')}
+                          onClick={() => setTimerDraftMinutes(value)}
+                        >
+                          {value} min
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+              <div className="sta-foot tmr-foot">
+                {timerConfig.enabled ? (
+                  <button type="button" className="tmr-disable" onClick={disableTimer}>
+                    Desativar
+                  </button>
+                ) : (
+                  <span className="sta-note">Desativado por padrão.</span>
+                )}
+                <button type="button" className="tmr-apply" onClick={applyTimer}>
+                  Ativar
                 </button>
               </div>
             </div>
