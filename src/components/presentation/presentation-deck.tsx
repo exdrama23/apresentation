@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ChangeEvent, type CSSProperties, type ReactNode } from 'react';
 import PaperCurlCarousel, { type PaperCurlItem } from '@/components/ui/paper-curl-carousel';
 import { DEFAULT_DECK, DEFAULT_DECK_VERSION } from '@/components/presentation/default-deck';
 import SlideEditor from '@/components/presentation/slide-editor';
@@ -344,6 +344,13 @@ const ICON_CLOSE = (
   </svg>
 );
 
+const ICON_PANEL = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="M9 4v16" />
+  </svg>
+);
+
 const ICON_UPLOAD = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -453,6 +460,14 @@ const ICON_PALETTE = (
     <circle cx="7.5" cy="10.5" r="1" />
     <circle cx="10" cy="6.5" r="1" />
     <circle cx="15" cy="6.5" r="1" />
+  </svg>
+);
+
+const ICON_HELP = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2.5-3 4" />
+    <path d="M12 17h.01" />
   </svg>
 );
 
@@ -590,8 +605,64 @@ function saveAudiencePolls(polls: AudiencePoll[]): void {
     if (polls.length === 0) localStorage.removeItem(AUDIENCE_POLL_STORAGE);
     else localStorage.setItem(AUDIENCE_POLL_STORAGE, JSON.stringify({ polls }));
   } catch {
-
   }
+}
+
+type SidebarActionProps = {
+  icon: ReactNode;
+  label: string;
+  hint?: string;
+  active?: boolean;
+  disabled?: boolean;
+  badge?: ReactNode;
+  onClick?: () => void;
+  expanded?: boolean;
+  popup?: 'menu' | 'dialog';
+  shortcut?: string;
+  tone?: 'accent' | 'danger';
+};
+
+function SidebarAction({
+  icon,
+  label,
+  hint,
+  active = false,
+  disabled = false,
+  badge,
+  onClick,
+  expanded,
+  popup,
+  shortcut,
+  tone,
+}: SidebarActionProps) {
+  return (
+    <button
+      type="button"
+      className={
+        'studio-action' +
+        (active ? ' is-active' : '') +
+        (tone ? ` is-${tone}` : '')
+      }
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={hint ? `${label}. ${hint}` : label}
+      aria-expanded={expanded}
+      aria-haspopup={popup}
+      aria-keyshortcuts={shortcut}
+      title={hint ? `${label} — ${hint}` : label}
+    >
+      <span className="studio-action-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="studio-action-label">{label}</span>
+      {shortcut ? (
+        <kbd className="studio-action-kbd" aria-hidden="true">
+          {shortcut}
+        </kbd>
+      ) : null}
+      {badge ? <span className="studio-action-badge">{badge}</span> : null}
+    </button>
+  );
 }
 
 export default function PresentationDeck({
@@ -652,6 +723,14 @@ export default function PresentationDeck({
   const [remoteCaps, setRemoteCaps] = useState<RemoteCapabilities>(loadRemoteCaps);
   const [remoteOptionsOpen, setRemoteOptionsOpen] = useState(false);
   const [statusCollapsed, setStatusCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      if (window.innerWidth < 900) return true;
+      return localStorage.getItem('slides-studio-collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [audienceCopied, setAudienceCopied] = useState(false);
   const [collab, setCollab] = useState<CollabState>(() => {
     const room = collabRoomFromSearch(window.location.search).toUpperCase();
@@ -1124,6 +1203,19 @@ export default function PresentationDeck({
   useEffect(() => {
     if (fullscreen) setStatusCollapsed(true);
   }, [fullscreen]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('slides-studio-collapsed', sidebarCollapsed ? '1' : '0');
+    } catch {
+
+    }
+    if (sidebarCollapsed) {
+      setThemeMenuOpen(false);
+      setImportOpen(false);
+      setExportOpen(false);
+    }
+  }, [sidebarCollapsed]);
 
   useEffect(() => {
     if (!exportOpen) return;
@@ -2386,138 +2478,388 @@ export default function PresentationDeck({
 
   return (
     <div
-      className={'presentation-shell' + (fullscreen ? ' is-fullscreen' : '')}
+      className={
+        'presentation-shell' +
+        (fullscreen ? ' is-fullscreen' : '') +
+        (sidebarCollapsed ? ' is-studio-collapsed' : ' is-studio-open')
+      }
       data-slides-theme={theme}
     >
+      <a className="presentation-skip" href="#presentation-slides">
+        Ir para os slides
+      </a>
       <header className="presentation-top">
-        <p className="presentation-brand">API Center · Arquitetura</p>
+        <button
+          type="button"
+          className="studio-toggle"
+          onClick={() => setSidebarCollapsed((value) => !value)}
+          aria-label={sidebarCollapsed ? 'Expandir barra de ações' : 'Recolher barra de ações'}
+          aria-expanded={!sidebarCollapsed}
+          aria-controls="presentation-sidebar"
+          title={sidebarCollapsed ? 'Expandir barra de ações' : 'Recolher barra de ações'}
+        >
+          {ICON_PANEL}
+        </button>
+        <h1 className="presentation-brand">API Center · Arquitetura</h1>
         {collab.active ? (
           <span className="col-live" role="status" aria-live="polite" title="Sessão de colaboração ao vivo">
             <span className="col-live-dot" aria-hidden="true" />
             Ao vivo · {collab.peers.length + 1} {collab.peers.length + 1 === 1 ? 'participante' : 'participantes'}
           </span>
         ) : null}
-        <div className="presentation-controls">
-          <div className="presentation-autoplay">
-            <button
-              type="button"
-              role="switch"
-              aria-checked={prefs.auto}
-              aria-label="Reprodução automática"
-              data-tip="Reprodução automática"
-              className="presentation-switch"
-              onClick={toggleAuto}
+        <span className="presentation-slide-chip" aria-hidden="true">
+          {index + 1} / {total}
+        </span>
+      </header>
+
+      <button
+        type="button"
+        className="studio-scrim"
+        aria-label="Fechar barra de ações"
+        tabIndex={sidebarCollapsed ? -1 : 0}
+        onClick={() => setSidebarCollapsed(true)}
+      />
+
+      <aside
+        id="presentation-sidebar"
+        className="presentation-sidebar"
+        aria-label="Estúdio de apresentação"
+      >
+        <div className="studio-head">
+          <span className="studio-head-title">Estúdio</span>
+          <button
+            type="button"
+            className="studio-collapse"
+            onClick={() => setSidebarCollapsed((value) => !value)}
+            aria-label={sidebarCollapsed ? 'Expandir barra de ações' : 'Recolher barra de ações'}
+            aria-expanded={!sidebarCollapsed}
+            aria-controls="presentation-sidebar-nav"
+            title={sidebarCollapsed ? 'Expandir' : 'Recolher'}
+          >
+            {ICON_PANEL}
+          </button>
+        </div>
+
+        <nav id="presentation-sidebar-nav" className="studio-nav" aria-label="Ações do estúdio">
+          <section className="studio-group" aria-labelledby="studio-content">
+            <h2 id="studio-content" className="studio-group-title">
+              Conteúdo
+            </h2>
+            <SidebarAction
+              icon={ICON_PLUS}
+              label="Adicionar slide"
+              hint="Criar um novo slide"
+              onClick={openAddSlide}
+              tone="accent"
+            />
+            <SidebarAction
+              icon={ICON_PENCIL}
+              label="Editar slide"
+              hint="Editar o slide atual"
+              onClick={() => openEditSlide(index)}
+            />
+            <SidebarAction
+              icon={ICON_LAYERS}
+              label="Organizar"
+              hint="Reordenar os slides"
+              onClick={() => setOrderOpen(true)}
               disabled={total < 2}
-            >
-              <span className="presentation-switch-thumb" aria-hidden="true" />
-            </button>
-            <span className="presentation-autoplay-label" aria-hidden="true">
-              Auto
-            </span>
-            <select
-              className="presentation-select"
-              aria-label="Intervalo da reprodução automática"
-              title="Intervalo entre slides"
-              value={prefs.interval}
-              onChange={(event) => changeInterval(event.currentTarget.value)}
-              disabled={!prefs.auto || total < 2}
-            >
-              {INTERVALS.map((ms) => (
-                <option key={ms} value={ms}>
-                  {ms / 1000}s
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="thm-wrap" ref={themeMenuRef}>
-            <button
-              type="button"
-              className={'presentation-icon-btn thm-trigger' + (themeMenuOpen ? ' is-open' : '')}
-              onClick={() => setThemeMenuOpen((open) => !open)}
-              aria-label="Tema visual"
-              data-tip="Tema visual"
-              aria-haspopup="menu"
-              aria-expanded={themeMenuOpen}
-            >
-              {ICON_PALETTE}
-            </button>
-            {themeMenuOpen ? (
-              <div className="thm-menu" role="menu" aria-label="Tema visual">
-                <p className="thm-menu-title">Tema do deck</p>
-                {THEMES.map((option) => (
+            />
+            {onScriptDeck || items.length > 0 ? (
+              <SidebarAction
+                icon={ICON_SCRIPT}
+                label={onScriptDeck ? 'Slides em PDF' : 'Roteiro'}
+                hint={onScriptDeck ? 'Voltar aos slides padrão (PDF)' : 'Ver roteiro de arquitetura'}
+                onClick={toggleDeckSet}
+                disabled={!onScriptDeck && items.length === 0}
+                active={onScriptDeck}
+              />
+            ) : null}
+          </section>
+
+          <section className="studio-group" aria-labelledby="studio-show">
+            <h2 id="studio-show" className="studio-group-title">
+              Apresentar
+            </h2>
+            <div className="studio-autoplay">
+              <div className="studio-autoplay-row">
+                <span className="studio-autoplay-label" id="studio-autoplay-label">
+                  Reprodução automática
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.auto}
+                  aria-labelledby="studio-autoplay-label"
+                  className="presentation-switch"
+                  onClick={toggleAuto}
+                  disabled={total < 2}
+                >
+                  <span className="presentation-switch-thumb" aria-hidden="true" />
+                </button>
+              </div>
+              <select
+                className="presentation-select"
+                aria-label="Intervalo da reprodução automática"
+                title="Intervalo entre slides"
+                value={prefs.interval}
+                onChange={(event) => changeInterval(event.currentTarget.value)}
+                disabled={!prefs.auto || total < 2}
+              >
+                {INTERVALS.map((ms) => (
+                  <option key={ms} value={ms}>
+                    {ms / 1000}s
+                  </option>
+                ))}
+              </select>
+            </div>
+            <SidebarAction
+              icon={ICON_EXPAND}
+              label="Tela cheia"
+              hint="Apresentar em tela cheia"
+              onClick={enterFullscreen}
+              disabled={total === 0}
+            />
+            <SidebarAction
+              icon={ICON_MONITOR}
+              label="Apresentador"
+              hint="Abrir a janela do apresentador"
+              onClick={openPresenter}
+              disabled={total === 0}
+              shortcut="P"
+            />
+            <SidebarAction
+              icon={ICON_RECORD}
+              label={recorder.recording ? 'Parar gravação' : 'Gravar'}
+              hint={recorder.recording ? 'Parar a gravação' : 'Gravar tela e microfone'}
+              onClick={recorder.toggle}
+              disabled={total === 0}
+              active={recorder.recording}
+              tone={recorder.recording ? 'danger' : undefined}
+            />
+            <SidebarAction
+              icon={ICON_CHART}
+              label="Estatísticas"
+              hint="Tempo por slide"
+              onClick={openMetrics}
+              disabled={total === 0}
+            />
+            <SidebarAction
+              icon={ICON_LAYERS}
+              label="Visão geral"
+              hint="Grade com todos os slides"
+              onClick={() => setOverviewOpen(true)}
+              disabled={total === 0}
+            />
+          </section>
+
+          <section className="studio-group" aria-labelledby="studio-audience">
+            <h2 id="studio-audience" className="studio-group-title">
+              Público
+            </h2>
+            <SidebarAction
+              icon={ICON_QR}
+              label="Controle remoto"
+              hint="Conectar o celular pelo QR"
+              onClick={() => void openRemote()}
+              disabled={total === 0}
+              active={remotePeers > 0}
+              badge={remotePeers > 0 ? remotePeers : undefined}
+            />
+            <SidebarAction
+              icon={ICON_PEOPLE}
+              label="Plateia"
+              hint="Enquetes e perguntas do público"
+              onClick={openAudience}
+              active={audiencePeers > 0}
+              badge={audienceQuestions.length > 0 ? audienceQuestions.length : undefined}
+            />
+            <SidebarAction
+              icon={ICON_COLLAB}
+              label="Colaboração"
+              hint="Editar junto ao vivo"
+              onClick={() => setCollabOpen(true)}
+              active={collab.active}
+            />
+          </section>
+
+          <section className="studio-group" aria-labelledby="studio-tools">
+            <h2 id="studio-tools" className="studio-group-title">
+              Ferramentas
+            </h2>
+            <SidebarAction
+              icon={ICON_WHITEBOARD}
+              label="Quadro branco"
+              hint="Abrir o quadro branco"
+              onClick={() => setWhiteboardOpen((open) => !open)}
+              shortcut="W"
+              active={whiteboardOpen}
+            />
+            <SidebarAction
+              icon={ICON_CODE}
+              label="Modo técnico"
+              hint="Revelar o código do slide"
+              onClick={() => setRevealOpen((open) => !open)}
+              shortcut="R"
+              active={revealOpen}
+            />
+            <SidebarAction
+              icon={ICON_RUN}
+              label="Executar código"
+              hint="Rodar JavaScript ou HTML"
+              onClick={() => setRunnerOpen((open) => !open)}
+              shortcut="E"
+              active={runnerOpen}
+            />
+            <SidebarAction
+              icon={ICON_HELP}
+              label="Atalhos"
+              hint="Ver atalhos de teclado"
+              onClick={() => setHelpOpen(true)}
+              shortcut="?"
+            />
+          </section>
+
+          <section className="studio-group" aria-labelledby="studio-files">
+            <h2 id="studio-files" className="studio-group-title">
+              Arquivos
+            </h2>
+            <SidebarAction
+              icon={ICON_UPLOAD}
+              label="Importar PDF"
+              hint="Substituir os slides por um PDF"
+              onClick={pickPdf}
+              disabled={importing !== null}
+            />
+            <div className="studio-menu" ref={importMenuRef}>
+              <SidebarAction
+                icon={ICON_IMPORT}
+                label="Importar"
+                hint="Markdown ou imagens"
+                onClick={() => {
+                  setSidebarCollapsed(false);
+                  setImportOpen((open) => !open);
+                }}
+                expanded={importOpen}
+                popup="menu"
+                disabled={importing !== null}
+              />
+              {importOpen ? (
+                <div className="studio-submenu" role="menu" aria-label="Importar apresentação">
+                  <button type="button" role="menuitem" className="studio-submenu-item" onClick={pickMarkdownFile}>
+                    Markdown (.md/.mdx)
+                  </button>
+                  <button type="button" role="menuitem" className="studio-submenu-item" onClick={pickImageFiles}>
+                    Imagens em lote
+                  </button>
+                  <p className="studio-submenu-note">{SLIDEV_HINT}</p>
+                </div>
+              ) : null}
+            </div>
+            <SidebarAction
+              icon={ICON_JSON_IN}
+              label="Importar deck"
+              hint="Restaurar de um backup .json"
+              onClick={pickDeckJson}
+            />
+            <div className="studio-menu" ref={exportMenuRef}>
+              <SidebarAction
+                icon={ICON_DOWNLOAD}
+                label="Exportar"
+                hint="PDF, PNG, PPTX, HTML ou Slidev"
+                onClick={() => {
+                  setSidebarCollapsed(false);
+                  setExportOpen((open) => !open);
+                }}
+                expanded={exportOpen}
+                popup="menu"
+                disabled={total === 0 || exporting !== null}
+              />
+              {exportOpen ? (
+                <div className="studio-submenu" role="menu" aria-label="Exportar apresentação">
+                  <button type="button" role="menuitem" className="studio-submenu-item" onClick={() => void runExport('pdf')}>
+                    PDF
+                  </button>
+                  <button type="button" role="menuitem" className="studio-submenu-item" onClick={() => void runExport('png')}>
+                    PNG (zip)
+                  </button>
+                  <button type="button" role="menuitem" className="studio-submenu-item" onClick={() => void runExport('pptx')}>
+                    PPTX
+                  </button>
+                  <button type="button" role="menuitem" className="studio-submenu-item" onClick={() => void runExport('html')}>
+                    HTML
+                  </button>
                   <button
-                    key={option.id}
                     type="button"
-                    role="menuitemradio"
-                    aria-checked={theme === option.id}
-                    className={'thm-item' + (theme === option.id ? ' is-active' : '')}
+                    role="menuitem"
+                    className="studio-submenu-item"
                     onClick={() => {
-                      setTheme(option.id);
-                      setThemeMenuOpen(false);
+                      setExportOpen(false);
+                      downloadSlidevMarkdown(deck);
                     }}
                   >
-                    <span className={'thm-swatch thm-swatch-' + option.id} aria-hidden="true" />
-                    <span className="thm-item-label">{option.label}</span>
-                    {theme === option.id ? <span className="thm-check" aria-hidden="true">{ICON_CHECK}</span> : null}
+                    Slidev (.md)
                   </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="presentation-icon-btn presentation-add"
-            onClick={openAddSlide}
-            aria-label="Adicionar slide"
-            data-tip="Adicionar slide"
-          >
-            {ICON_PLUS}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={() => openEditSlide(index)}
-            aria-label="Editar slide atual"
-            data-tip="Editar slide atual"
-          >
-            {ICON_PENCIL}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={() => setOrderOpen(true)}
-            aria-label="Organizar slides"
-            data-tip="Organizar slides"
-            disabled={total < 2}
-          >
-            {ICON_LAYERS}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={toggleDeckSet}
-            aria-label={onScriptDeck ? 'Voltar aos slides padrão' : 'Ver roteiro de arquitetura'}
-            data-tip={
-              onScriptDeck
-                ? 'Voltar aos slides padrão (PDF)'
-                : items.length > 0
-                  ? 'Ver roteiro de arquitetura'
-                  : 'O roteiro ainda está sendo preparado'
-            }
-            disabled={!onScriptDeck && items.length === 0}
-          >
-            {ICON_SCRIPT}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={pickPdf}
-            aria-label="Importar apresentação em PDF"
-            data-tip="Importar apresentação em PDF (substitui os slides)"
-            disabled={importing !== null}
-          >
-            {ICON_UPLOAD}
-          </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="studio-submenu-item"
+                    onClick={() => {
+                      setExportOpen(false);
+                      exportDeck();
+                    }}
+                  >
+                    Deck (.json)
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="studio-group" aria-labelledby="studio-look">
+            <h2 id="studio-look" className="studio-group-title">
+              Aparência
+            </h2>
+            <div className="studio-menu" ref={themeMenuRef}>
+              <SidebarAction
+                icon={ICON_PALETTE}
+                label="Tema"
+                hint="Escolher o tema visual"
+                onClick={() => {
+                  setSidebarCollapsed(false);
+                  setThemeMenuOpen((open) => !open);
+                }}
+                expanded={themeMenuOpen}
+                popup="menu"
+              />
+              {themeMenuOpen ? (
+                <div className="studio-submenu" role="menu" aria-label="Tema visual">
+                  {THEMES.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={theme === option.id}
+                      className={'studio-submenu-item' + (theme === option.id ? ' is-active' : '')}
+                      onClick={() => {
+                        setTheme(option.id);
+                        setThemeMenuOpen(false);
+                      }}
+                    >
+                      <span className={'thm-swatch thm-swatch-' + option.id} aria-hidden="true" />
+                      <span className="studio-submenu-label">{option.label}</span>
+                      {theme === option.id ? (
+                        <span className="thm-check" aria-hidden="true">
+                          {ICON_CHECK}
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </section>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -2526,45 +2868,6 @@ export default function PresentationDeck({
             hidden
             onChange={onPdfSelected}
           />
-          <div className="imp-menu-wrap" ref={importMenuRef}>
-            <button
-              type="button"
-              className="presentation-icon-btn"
-              onClick={() => setImportOpen((open) => !open)}
-              aria-label="Importar apresentação"
-              data-tip="Importar apresentação"
-              aria-haspopup="menu"
-              aria-expanded={importOpen}
-              disabled={importing !== null}
-            >
-              {ICON_IMPORT}
-            </button>
-            {importOpen ? (
-              <div className="imp-menu" role="menu" aria-label="Importar apresentação">
-                <p className="imp-menu-title">Importar</p>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="imp-menu-item"
-                  onClick={pickMarkdownFile}
-                >
-                  <span className="imp-menu-item-label">Markdown (.md/.mdx)</span>
-                  <span className="imp-menu-item-hint">Slides separados por --- (Slidev/Marp)</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="imp-menu-item"
-                  onClick={pickImageFiles}
-                >
-                  <span className="imp-menu-item-label">Imagens em lote</span>
-                  <span className="imp-menu-item-hint">Uma imagem por slide</span>
-                </button>
-                <div className="imp-menu-sep" role="separator" />
-                <p className="imp-menu-note">{SLIDEV_HINT}</p>
-              </div>
-            ) : null}
-          </div>
           <input
             ref={mdFileInputRef}
             type="file"
@@ -2580,95 +2883,6 @@ export default function PresentationDeck({
             hidden
             onChange={onImagesSelected}
           />
-          <div className="exp-menu-wrap" ref={exportMenuRef}>
-            <button
-              type="button"
-              className="presentation-icon-btn"
-              onClick={() => setExportOpen((open) => !open)}
-              aria-label="Exportar apresentação"
-              data-tip="Exportar apresentação"
-              aria-haspopup="menu"
-              aria-expanded={exportOpen}
-              disabled={total === 0 || exporting !== null}
-            >
-              {ICON_DOWNLOAD}
-            </button>
-            {exportOpen ? (
-              <div className="exp-menu" role="menu" aria-label="Exportar apresentação">
-                <p className="exp-menu-title">Exportar como</p>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="exp-menu-item"
-                  onClick={() => void runExport('pdf')}
-                >
-                  <span className="exp-menu-item-label">PDF</span>
-                  <span className="exp-menu-item-hint">Documento paginado</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="exp-menu-item"
-                  onClick={() => void runExport('png')}
-                >
-                  <span className="exp-menu-item-label">PNG (zip)</span>
-                  <span className="exp-menu-item-hint">Um PNG por slide</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="exp-menu-item"
-                  onClick={() => void runExport('pptx')}
-                >
-                  <span className="exp-menu-item-label">PPTX</span>
-                  <span className="exp-menu-item-hint">PowerPoint editável</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="exp-menu-item"
-                  onClick={() => void runExport('html')}
-                >
-                  <span className="exp-menu-item-label">HTML</span>
-                  <span className="exp-menu-item-hint">Arquivo único offline</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="exp-menu-item"
-                  onClick={() => {
-                    setExportOpen(false);
-                    downloadSlidevMarkdown(deck);
-                  }}
-                >
-                  <span className="exp-menu-item-label">Slidev (.md)</span>
-                  <span className="exp-menu-item-hint">Markdown do Slidev</span>
-                </button>
-                <div className="exp-menu-sep" role="separator" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="exp-menu-item ghost"
-                  onClick={() => {
-                    setExportOpen(false);
-                    exportDeck();
-                  }}
-                >
-                  <span className="exp-menu-item-label">Deck (.json)</span>
-                  <span className="exp-menu-item-hint">Backup dos dados</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={pickDeckJson}
-            aria-label="Importar deck (.json)"
-            data-tip="Importar deck (.json) (substitui os slides)"
-          >
-            {ICON_JSON_IN}
-          </button>
           <input
             ref={deckFileInputRef}
             type="file"
@@ -2676,130 +2890,20 @@ export default function PresentationDeck({
             hidden
             onChange={onDeckJsonSelected}
           />
-          <button
-            type="button"
-            data-remote-toggle
-            className={'presentation-icon-btn' + (remotePeers > 0 ? ' is-connected' : '')}
-            onClick={() => void openRemote()}
-            aria-label={remotePeers > 1 ? `${remotePeers} celulares conectados` : remotePeers > 0 ? 'Controle pelo celular conectado' : 'Controlar pelo celular'}
-            data-tip={remotePeers > 1 ? `${remotePeers} celulares conectados (ver QR)` : remotePeers > 0 ? 'Controle conectado (ver QR)' : 'Controlar pelo celular (QR)'}
-            disabled={total === 0}
-          >
-            {ICON_QR}
-            {remotePeers > 0 ? <span className="presentation-icon-badge">{remotePeers}</span> : null}
-          </button>
-          <button
-            type="button"
-            className={'presentation-icon-btn' + (audiencePeers > 0 ? ' is-connected' : '')}
-            onClick={openAudience}
-            aria-label="Enquetes e perguntas da plateia"
-            data-tip={
-              audienceQuestions.length > 0
-                ? `${audienceQuestions.length} ${audienceQuestions.length === 1 ? 'pergunta recebida' : 'perguntas recebidas'}`
-                : 'Enquetes e Q&A da plateia'
-            }
-          >
-            {ICON_PEOPLE}
-            {audienceQuestions.length > 0 ? (
-              <span className="presentation-icon-badge" data-kind="question">
-                {audienceQuestions.length}
-              </span>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            className={'presentation-icon-btn col-trigger' + (collab.active ? ' is-connected' : '')}
-            onClick={() => setCollabOpen(true)}
-            aria-label="Colaboração ao vivo"
-            data-tip={
-              collab.active
-                ? `Colaboração ao vivo · ${collab.peers.length + 1} ${collab.peers.length + 1 === 1 ? 'participante' : 'participantes'}`
-                : 'Colaboração ao vivo (editar em grupo)'
-            }
-          >
-            {ICON_COLLAB}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={() => setRevealOpen((open) => !open)}
-            aria-label="Abrir modo técnico"
-            data-tip="Modo técnico (R)"
-          >
-            {ICON_CODE}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={() => setWhiteboardOpen((open) => !open)}
-            aria-label="Quadro branco"
-            data-tip="Quadro branco (W)"
-          >
-            {ICON_WHITEBOARD}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={() => setRunnerOpen((open) => !open)}
-            aria-label="Executar código"
-            data-tip="Executar código (E)"
-          >
-            {ICON_RUN}
-          </button>
-          <button
-            type="button"
-            className={'presentation-icon-btn rec-trigger' + (recorder.recording ? ' is-recording' : '')}
-            onClick={recorder.toggle}
-            aria-label={recorder.recording ? 'Parar gravação' : 'Gravar apresentação'}
-            data-tip={recorder.recording ? 'Parar gravação' : 'Gravar apresentação (tela + microfone)'}
-            aria-pressed={recorder.recording}
-            disabled={total === 0}
-          >
-            {ICON_RECORD}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={openMetrics}
-            aria-label="Estatísticas de tempo por slide"
-            data-tip="Estatísticas de tempo por slide"
-            disabled={total === 0}
-          >
-            {ICON_CHART}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={openPresenter}
-            aria-label="Abrir janela do apresentador"
-            data-tip="Janela do apresentador (P)"
-            disabled={total === 0}
-          >
-            {ICON_MONITOR}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={enterFullscreen}
-            aria-label="Ampliar apresentação"
-            data-tip="Ampliar"
-            disabled={total === 0}
-          >
-            {ICON_EXPAND}
-          </button>
-          <button
-            type="button"
-            className="presentation-icon-btn"
-            onClick={onClose}
-            aria-label="Fechar apresentação"
-            data-tip="Fechar"
-          >
-            {ICON_CLOSE}
-          </button>
-        </div>
-      </header>
+        </nav>
 
-      <div className="presentation-body" ref={bodyRef}>
+        <div className="studio-foot">
+          <SidebarAction
+            icon={ICON_CLOSE}
+            label="Fechar"
+            hint="Sair da apresentação"
+            onClick={onClose}
+            tone="danger"
+          />
+        </div>
+      </aside>
+
+      <div className="presentation-body" id="presentation-slides" tabIndex={-1} ref={bodyRef}>
         {error && !ready ? (
           <div className="presentation-error" role="alert">
             <h2>Não foi possível preparar a apresentação</h2>
