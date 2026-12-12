@@ -30,3 +30,7 @@ if (root) {
     createRoot(root).render(createElement(App));
   }
 }
+
+if (import.meta.env.DEV) {
+  void import('./dev-axe').then((module) => module.auditAccessibility());
+}

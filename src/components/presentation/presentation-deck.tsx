@@ -51,6 +51,7 @@ import {
   type PresenterItem,
   type PresenterMessage,
 } from '@/components/presentation/presenter-sync';
+import { usePresentationRecorder } from '@/components/presentation/use-presentation-recorder';
 import '@/components/presentation/presenter.css';
 
 const SlideCanvas = lazy(() => import('@/components/presentation/slide-canvas'));
@@ -413,6 +414,13 @@ const ICON_CHECK = (
   </svg>
 );
 
+const ICON_RECORD = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" />
+  </svg>
+);
+
 export default function PresentationDeck({
   items,
   onClose,
@@ -468,6 +476,7 @@ export default function PresentationDeck({
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [metricsOpen, setMetricsOpen] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsMap>(loadAnalytics);
+  const recorder = usePresentationRecorder();
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const deckFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -2119,6 +2128,17 @@ export default function PresentationDeck({
           </button>
           <button
             type="button"
+            className={'presentation-icon-btn rec-trigger' + (recorder.recording ? ' is-recording' : '')}
+            onClick={recorder.toggle}
+            aria-label={recorder.recording ? 'Parar gravação' : 'Gravar apresentação'}
+            title={recorder.recording ? 'Parar gravação' : 'Gravar apresentação (tela + microfone)'}
+            aria-pressed={recorder.recording}
+            disabled={total === 0}
+          >
+            {ICON_RECORD}
+          </button>
+          <button
+            type="button"
             className="presentation-icon-btn"
             onClick={openMetrics}
             aria-label="Estatísticas de tempo por slide"
@@ -2331,6 +2351,36 @@ export default function PresentationDeck({
               type="button"
               className="presentation-import-dismiss"
               onClick={() => setExportError(null)}
+              aria-label="Fechar aviso"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+
+        {recorder.recording ? (
+          <div className="rec-bar" role="status" aria-live="polite">
+            <span className="rec-dot" aria-hidden="true" />
+            <span className="rec-time">{formatDuration(recorder.elapsedMs)}</span>
+            <span className="rec-label">Gravando</span>
+            <button
+              type="button"
+              className="rec-stop"
+              onClick={recorder.toggle}
+              aria-label="Parar gravação"
+            >
+              Parar
+            </button>
+          </div>
+        ) : null}
+
+        {recorder.message ? (
+          <div className="rec-error" role="alert">
+            <span>{recorder.message}</span>
+            <button
+              type="button"
+              className="rec-dismiss"
+              onClick={recorder.dismissMessage}
               aria-label="Fechar aviso"
             >
               ×
