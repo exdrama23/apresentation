@@ -2953,7 +2953,7 @@ export default function PresentationDeck({
               effect={fullscreen}
               autoplay={autoplay}
               loop
-              rail
+              rail={false}
               index={index}
               onIndexChange={setIndex}
               stageOverlay={
@@ -3004,6 +3004,20 @@ export default function PresentationDeck({
                 ) : undefined
               }
             />
+
+            <div className="presentation-dots" role="tablist" aria-label="Slides da apresentação">
+              {deck.map((item, position) => (
+                <button
+                  key={item.id ?? `${item.src}-${position}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={position === index}
+                  aria-label={`Ir para o slide ${position + 1} de ${total}`}
+                  className={'presentation-dot' + (position === index ? ' is-active' : '')}
+                  onClick={() => setIndex(position)}
+                />
+              ))}
+            </div>
 
             {video || diagrams.length > 0 ? (
               <div className="presentation-ctas">
@@ -3177,9 +3191,6 @@ export default function PresentationDeck({
               <span className="presentation-status-count">
                 {index + 1} / {total}
               </span>
-              {currentItem?.title ? (
-                <span className="presentation-status-title">{currentItem.title}</span>
-              ) : null}
               <button
                 type="button"
                 className="presentation-status-collapse"
