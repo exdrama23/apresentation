@@ -1,10 +1,49 @@
 import { defineConfig } from 'vite';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import react from '@vitejs/plugin-react';
+import { VitePWA } from 'vite-plugin-pwa';
 import { fileURLToPath, URL } from 'node:url';
 
 export default defineConfig({
-  plugins: [react(), ...(process.env.VITE_HTTPS ? [basicSsl()] : [])],
+  plugins: [
+    react(),
+    ...(process.env.VITE_HTTPS ? [basicSsl()] : []),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['favicon.ico', 'favicon.png', 'apple-touch-icon.png'],
+      manifest: {
+        name: 'API Center - Apresentacoes',
+        short_name: 'API Center',
+        description: 'Apresentacoes com deck, editor e controle pelo celular',
+        lang: 'pt-BR',
+        theme_color: '#0B1118',
+        background_color: '#0B1118',
+        display: 'standalone',
+        start_url: '/',
+        icons: [
+          {
+            src: 'favicon.png',
+            sizes: '192x192',
+            type: 'image/png',
+          },
+          {
+            src: 'favicon.png',
+            sizes: '512x512',
+            type: 'image/png',
+          },
+          {
+            src: 'apple-touch-icon.png',
+            sizes: '180x180',
+            type: 'image/png',
+          },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,jpg,jpeg,woff2}'],
+        maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+      },
+    }),
+  ],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

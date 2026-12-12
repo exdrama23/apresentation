@@ -63,8 +63,63 @@ export type RemoteNetwork = 'local' | 'relay';
 const APP_ID = 'microfrontend-docs-slides';
 
 
-const RELAY_BROKER =
-  (import.meta.env.VITE_RELAY_MQTT_URL as string | undefined) ?? 'wss://broker.hivemq.com:8884/mqtt';
+export const DEFAULT_RELAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+
+const RELAY_BROKER_KEY = 'slides-relay-broker';
+
+const RELAY_BROKER_PROTOCOLS = ['ws:', 'wss:', 'http:', 'https:'];
+
+function normalizeRelayBroker(raw: string | null | undefined): string | null {
+  const value = (raw ?? '').trim();
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (!RELAY_BROKER_PROTOCOLS.includes(parsed.protocol)) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function readStoredRelayBroker(): string | null {
+  try {
+    return normalizeRelayBroker(window.localStorage.getItem(RELAY_BROKER_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function getRelayBrokerUrl(): string {
+  const stored = readStoredRelayBroker();
+  if (stored) return stored;
+  const fromEnv = normalizeRelayBroker(import.meta.env.VITE_RELAY_MQTT_URL as string | undefined);
+  return fromEnv ?? DEFAULT_RELAY_BROKER;
+}
+
+export function setRelayBrokerUrl(url: string | null): boolean {
+  try {
+    if (url === null || url.trim() === '') {
+      window.localStorage.removeItem(RELAY_BROKER_KEY);
+      return true;
+    }
+    const normalized = normalizeRelayBroker(url);
+    if (!normalized) return false;
+    window.localStorage.setItem(RELAY_BROKER_KEY, normalized);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function isRelayBrokerCustom(): boolean {
+  return getRelayBrokerUrl() !== DEFAULT_RELAY_BROKER;
+}
+
+export function applyRelayBrokerFromUrl(search: string): void {
+  const broker = new URLSearchParams(search).get('broker');
+  if (broker) setRelayBrokerUrl(broker);
+}
+
 const RELAY_ROOT = 'aiox-slides-v1';
 
 type RelayEnvelope =
@@ -194,7 +249,11 @@ export function remoteUrl(code: string, network: RemoteNetwork = 'local'): strin
   url.search = '';
   url.hash = '';
   url.searchParams.set('remote', code);
-  if (network === 'relay') url.searchParams.set('net', 'relay');
+  if (network === 'relay') {
+    url.searchParams.set('net', 'relay');
+    const broker = getRelayBrokerUrl();
+    if (broker !== DEFAULT_RELAY_BROKER) url.searchParams.set('broker', broker);
+  }
   return url.toString();
 }
 
@@ -446,7 +505,7 @@ async function startHostRelay(
   const { key, channel } = await relaySession(code);
   const txTopic = `${RELAY_ROOT}/${channel}/desk`;
   const rxTopic = `${RELAY_ROOT}/${channel}/phone`;
-  const client = connect(RELAY_BROKER, {
+  const client = connect(getRelayBrokerUrl(), {
     clientId: `aiox-host-${randomId()}`,
     clean: true,
     keepalive: 30,
@@ -587,7 +646,7 @@ async function startControllerRelay(
   const { key, channel } = await relaySession(code);
   const txTopic = `${RELAY_ROOT}/${channel}/phone`;
   const rxTopic = `${RELAY_ROOT}/${channel}/desk`;
-  const client = connect(RELAY_BROKER, {
+  const client = connect(getRelayBrokerUrl(), {
     clientId: `aiox-phone-${randomId()}`,
     clean: true,
     keepalive: 30,

@@ -26,9 +26,13 @@ import {
 import { downloadSlidevMarkdown } from '@/components/presentation/slidev-export';
 import { SLIDEV_HINT, importImageFiles, importMarkdownFile } from '@/components/presentation/deck-import';
 import {
+  DEFAULT_RELAY_BROKER,
   createRoomCode,
+  getRelayBrokerUrl,
   isLocalHost,
+  isRelayBrokerCustom,
   remoteUrl,
+  setRelayBrokerUrl,
   startHost,
   type HostHandle,
   type RemoteCanvasPayload,
@@ -444,6 +448,11 @@ export default function PresentationDeck({
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteHint, setRemoteHint] = useState<string | null>(null);
   const [remoteNet, setRemoteNet] = useState<RemoteNetwork>('local');
+  const [brokerOpen, setBrokerOpen] = useState(false);
+  const [brokerDraft, setBrokerDraft] = useState(() =>
+    isRelayBrokerCustom() ? getRelayBrokerUrl() : '',
+  );
+  const [brokerNotice, setBrokerNotice] = useState<string | null>(null);
   
   const [overlayMode, setOverlayMode] = useState<'black' | 'white' | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -1257,6 +1266,30 @@ export default function PresentationDeck({
 
   
   
+  const restartRemoteRoom = useCallback((): void => {
+    remoteHost.current?.leave();
+    remoteHost.current = null;
+    setRemotePeers(0);
+    void startRemote(remoteNet);
+  }, [remoteNet, startRemote]);
+
+  const saveRelayBroker = useCallback((): void => {
+    if (!setRelayBrokerUrl(brokerDraft)) {
+      setBrokerNotice('URL inválida. Use ws://, wss://, http:// ou https://.');
+      return;
+    }
+    setBrokerNotice('Broker salvo. O QR já leva a configuração.');
+    setBrokerDraft(isRelayBrokerCustom() ? getRelayBrokerUrl() : '');
+    if (remoteNet === 'relay') restartRemoteRoom();
+  }, [brokerDraft, remoteNet, restartRemoteRoom]);
+
+  const resetRelayBroker = useCallback((): void => {
+    setRelayBrokerUrl(null);
+    setBrokerDraft('');
+    setBrokerNotice('Broker padrão restaurado.');
+    if (remoteNet === 'relay') restartRemoteRoom();
+  }, [remoteNet, restartRemoteRoom]);
+
   const closeRemote = useCallback((): void => {
     setRemoteOpen(false);
   }, []);
@@ -2640,6 +2673,54 @@ export default function PresentationDeck({
               <p className="presentation-remote-net-note">
                 Passa por um relay na internet, cifrado de ponta a ponta. Pode ficar um pouco mais lento.
               </p>
+            ) : null}
+            {remoteNet === 'relay' ? (
+              <div className="relay-block">
+                <button
+                  type="button"
+                  className="relay-toggle"
+                  onClick={() => setBrokerOpen((value) => !value)}
+                  aria-expanded={brokerOpen}
+                >
+                  <span className="relay-toggle-label">Relay MQTT</span>
+                  <code className="relay-toggle-url">{getRelayBrokerUrl()}</code>
+                  <span className="relay-chevron" data-open={brokerOpen} aria-hidden="true">
+                    ▾
+                  </span>
+                </button>
+                {brokerOpen ? (
+                  <div className="relay-panel">
+                    <label className="relay-label" htmlFor="relay-broker-input">
+                      URL do broker
+                    </label>
+                    <input
+                      id="relay-broker-input"
+                      className="relay-input"
+                      type="text"
+                      value={brokerDraft}
+                      placeholder={DEFAULT_RELAY_BROKER}
+                      spellCheck={false}
+                      autoComplete="off"
+                      onChange={(event) => {
+                        setBrokerDraft(event.target.value);
+                        setBrokerNotice(null);
+                      }}
+                    />
+                    <div className="relay-actions">
+                      <button type="button" className="relay-btn relay-btn-primary" onClick={saveRelayBroker}>
+                        Salvar
+                      </button>
+                      <button type="button" className="relay-btn" onClick={resetRelayBroker}>
+                        Restaurar padrão
+                      </button>
+                    </div>
+                    {brokerNotice ? <p className="relay-notice">{brokerNotice}</p> : null}
+                    <p className="relay-hint">
+                      O celular recebe esta configuração pelo QR. Ao salvar, a sala atual é recriada.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
             ) : null}
             <div className="presentation-remote-qr">
               {remoteQr ? (
