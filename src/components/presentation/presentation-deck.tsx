@@ -2445,6 +2445,25 @@ export default function PresentationDeck({
     setMetricsOpen(true);
   };
 
+  const forceAppUpdate = useCallback(async (): Promise<void> => {
+    try {
+      if ('serviceWorker' in navigator) {
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(registrations.map((registration) => registration.unregister()));
+      }
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((key) => caches.delete(key)));
+      }
+      localStorage.removeItem('aiox-build');
+    } catch {
+
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('v', String(Date.now()));
+    window.location.replace(url.toString());
+  }, []);
+
   const closeMetrics = (): void => {
     flushCurrentStats();
     setMetricsOpen(false);
@@ -2893,6 +2912,12 @@ export default function PresentationDeck({
         </nav>
 
         <div className="studio-foot">
+          <SidebarAction
+            icon={ICON_RESET}
+            label="Atualizar app"
+            hint="Limpar o cache e recarregar a versão nova"
+            onClick={() => void forceAppUpdate()}
+          />
           <SidebarAction
             icon={ICON_CLOSE}
             label="Fechar"

@@ -39,11 +39,25 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,jpg,jpeg,woff2}'],
+        globPatterns: ['**/*.{js,css,svg,png,jpg,jpeg,woff2}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,
+        runtimeCaching: [
+          {
+            urlPattern: /\/$|index\.html$/,
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'html-documents',
+              networkTimeoutSeconds: 4,
+              expiration: {
+                maxEntries: 8,
+                maxAgeSeconds: 60 * 60 * 24,
+              },
+            },
+          },
+        ],
       },
     }),
   ],

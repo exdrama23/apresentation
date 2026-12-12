@@ -11,7 +11,7 @@ import './tokens.css';
 import './views/docs/docs.css';
 import './style.css';
 
-const BUILD_ID = '2026-12-11-3';
+const BUILD_ID = '2026-12-12-1';
 const BUILD_CACHE_KEY = 'aiox-build';
 
 async function clearStaleBuildCache(): Promise<void> {
@@ -51,6 +51,15 @@ async function clearStaleBuildCache(): Promise<void> {
 
 void (async () => {
   await clearStaleBuildCache();
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
+  }
   registerSW({
     immediate: true,
     onRegisteredSW(_swUrl, registration) {
@@ -59,7 +68,10 @@ void (async () => {
         if (navigator.onLine) void registration.update();
       };
       window.addEventListener('focus', check);
-      window.setInterval(check, 30 * 60 * 1000);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') check();
+      });
+      window.setInterval(check, 5 * 60 * 1000);
     },
   });
 })();

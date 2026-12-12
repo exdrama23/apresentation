@@ -8208,3 +8208,13 @@ html[data-docs-theme="dark"] .concept-error {
     cursor: pointer;
   }
 }
+
+.studio-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.presentation-shell.is-studio-collapsed .studio-foot {
+  gap: 2px;
+}
