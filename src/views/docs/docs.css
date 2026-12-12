@@ -4143,8 +4143,8 @@ html[data-docs-theme="dark"] .site-header.docs-active .avatar-btn:hover {
 }
 
 .presentation-shell:not(.is-fullscreen) .presentation-body > .pcc-root {
-  width: min(100%, 1280px, calc((100vh - 180px) * 1.6));
-  width: min(100%, 1280px, calc((100dvh - 180px) * 1.6));
+  width: min(100%, 1280px, calc((100vh - 168px) * 1.7778));
+  width: min(100%, 1280px, calc((100dvh - 168px) * 1.7778));
   height: auto;
   flex: 0 1 auto;
   overflow: hidden;
@@ -4157,7 +4157,7 @@ html[data-docs-theme="dark"] .site-header.docs-active .avatar-btn:hover {
 
 .presentation-shell:not(.is-fullscreen) .pcc-stage {
   flex: 0 0 auto;
-  aspect-ratio: 16 / 10;
+  aspect-ratio: 16 / 9;
   background: #0B1118;
   cursor: default;
   touch-action: pan-y;
@@ -8246,5 +8246,17 @@ html[data-docs-theme="dark"] .concept-error {
   .studio-fab:focus-visible {
     outline: 2px solid var(--thm-accent, #7FB2F0);
     outline-offset: 2px;
+  }
+}
+
+.presentation-shell:not(.is-fullscreen) .presentation-status,
+.presentation-shell:not(.is-fullscreen) .presentation-status-collapsed {
+  bottom: 10px;
+}
+
+@media (max-width: 560px) {
+  .presentation-shell:not(.is-fullscreen) .presentation-status,
+  .presentation-shell:not(.is-fullscreen) .presentation-status-collapsed {
+    bottom: 8px;
   }
 }
