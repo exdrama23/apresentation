@@ -27,13 +27,18 @@ import { downloadSlidevMarkdown } from '@/components/presentation/slidev-export'
 import { SLIDEV_HINT, importImageFiles, importMarkdownFile } from '@/components/presentation/deck-import';
 import {
   DEFAULT_RELAY_BROKER,
+  audienceUrl,
   createRoomCode,
   getRelayBrokerUrl,
   isLocalHost,
   isRelayBrokerCustom,
   remoteUrl,
   setRelayBrokerUrl,
+  startAudienceHost,
   startHost,
+  type AudienceHostHandle,
+  type AudiencePoll,
+  type AudienceState,
   type HostHandle,
   type RemoteCanvasPayload,
   type RemoteCommand,
@@ -53,6 +58,7 @@ import {
 } from '@/components/presentation/presenter-sync';
 import { usePresentationRecorder } from '@/components/presentation/use-presentation-recorder';
 import '@/components/presentation/presenter.css';
+import '@/components/presentation/audience-polls.css';
 
 const SlideCanvas = lazy(() => import('@/components/presentation/slide-canvas'));
 import type { SlideCanvasHandle } from '@/components/presentation/slide-canvas';
@@ -421,6 +427,47 @@ const ICON_RECORD = (
   </svg>
 );
 
+const ICON_PEOPLE = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="9" cy="8" r="3" />
+    <path d="M2 20a7 7 0 0 1 14 0" />
+    <path d="M17 5a3 3 0 0 1 0 6" />
+    <path d="M19 20a6 6 0 0 0-3-5" />
+  </svg>
+);
+
+const AUDIENCE_POLL_STORAGE = 'slides-audience-polls';
+
+function loadAudiencePoll(): AudiencePoll | null {
+  try {
+    const raw = localStorage.getItem(AUDIENCE_POLL_STORAGE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { poll?: unknown };
+    const poll = parsed && typeof parsed === 'object' ? (parsed as { poll?: AudiencePoll }).poll : null;
+    if (!poll || typeof poll !== 'object') return null;
+    if (typeof poll.question !== 'string' || !Array.isArray(poll.options)) return null;
+    const options = poll.options.filter((option) => typeof option === 'string' && option.trim().length > 0).slice(0, 6);
+    if (options.length < 2) return null;
+    return {
+      id: typeof poll.id === 'string' && poll.id ? poll.id : `poll-${Date.now().toString(36)}`,
+      question: poll.question.slice(0, 300),
+      options,
+      open: !!poll.open,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveAudiencePoll(poll: AudiencePoll | null): void {
+  try {
+    if (!poll) localStorage.removeItem(AUDIENCE_POLL_STORAGE);
+    else localStorage.setItem(AUDIENCE_POLL_STORAGE, JSON.stringify({ poll }));
+  } catch {
+
+  }
+}
+
 export default function PresentationDeck({
   items,
   onClose,
@@ -461,6 +508,20 @@ export default function PresentationDeck({
     isRelayBrokerCustom() ? getRelayBrokerUrl() : '',
   );
   const [brokerNotice, setBrokerNotice] = useState<string | null>(null);
+  const [audienceOpen, setAudienceOpen] = useState(false);
+  const [audienceActive, setAudienceActive] = useState(false);
+  const [audiencePeers, setAudiencePeers] = useState(0);
+  const [audienceQr, setAudienceQr] = useState('');
+  const [audienceError, setAudienceError] = useState<string | null>(null);
+  const [audienceTab, setAudienceTab] = useState<'remote' | 'audience'>('remote');
+  const [audienceCode, setAudienceCode] = useState('');
+  const [audienceState, setAudienceState] = useState<AudienceState | null>(null);
+  const [audiencePoll, setAudiencePoll] = useState<AudiencePoll | null>(loadAudiencePoll);
+  const [pollEditing, setPollEditing] = useState(false);
+  const [pollEditingId, setPollEditingId] = useState<string | null>(null);
+  const [pollDraftQuestion, setPollDraftQuestion] = useState('');
+  const [pollDraftOptions, setPollDraftOptions] = useState<string[]>(['', '']);
+  const [audienceCopied, setAudienceCopied] = useState(false);
   
   const [overlayMode, setOverlayMode] = useState<'black' | 'white' | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -492,6 +553,8 @@ export default function PresentationDeck({
   const saveTimer = useRef<number | null>(null);
   const seeded = useRef(deckCache.length > 0);
   const remoteHost = useRef<HostHandle | null>(null);
+  const audienceHost = useRef<AudienceHostHandle | null>(null);
+  const audiencePollRef = useRef<AudiencePoll | null>(audiencePoll);
   const remoteCommand = useRef<(command: RemoteCommand) => void>(() => undefined);
   const remoteCanvas = useRef<() => void>(() => undefined);
   const canvasHandle = useRef<SlideCanvasHandle | null>(null);
@@ -516,11 +579,18 @@ export default function PresentationDeck({
   const remoteFileTimer = useRef<number | null>(null);
 
   deckRef.current = deck;
+  audiencePollRef.current = audiencePoll;
 
   const total = deck.length;
   const currentItem = deck[index];
   const autoplay = prefs.auto && total > 1 ? prefs.interval : 0;
   const ready = total > 0 && mediaReady;
+  const audienceQuestions = audienceState?.questions ?? [];
+  const audienceVotes = audienceState?.votes ?? [];
+  const audienceTotalVotes = audienceVotes.reduce((sum, value) => sum + value, 0);
+  const pollDraftReady =
+    pollDraftQuestion.trim().length > 0 &&
+    pollDraftOptions.filter((option) => option.trim().length > 0).length >= 2;
 
   const commitDeck = useCallback((next: PaperCurlItem[]): void => {
     deckCache = next;
@@ -1210,6 +1280,8 @@ export default function PresentationDeck({
     return () => {
       remoteHost.current?.leave();
       remoteHost.current = null;
+      audienceHost.current?.close();
+      audienceHost.current = null;
       if (remoteLaserTimer.current !== null) window.clearTimeout(remoteLaserTimer.current);
       if (remoteTextTimer.current !== null) window.clearTimeout(remoteTextTimer.current);
       if (remoteFileTimer.current !== null) window.clearTimeout(remoteFileTimer.current);
@@ -1303,8 +1375,120 @@ export default function PresentationDeck({
     setRemoteOpen(false);
   }, []);
 
+  const commitAudiencePoll = useCallback((next: AudiencePoll | null): void => {
+    setAudiencePoll(next);
+    saveAudiencePoll(next);
+    audienceHost.current?.updatePoll(next);
+  }, []);
+
+  const startAudienceChannel = useCallback(
+    async (network: RemoteNetwork): Promise<void> => {
+      if (audienceHost.current) {
+        setAudienceActive(true);
+        return;
+      }
+      const code = remoteCode || audienceCode || createRoomCode();
+      setAudienceCode(code);
+      setAudienceError(null);
+      setAudienceCopied(false);
+      try {
+        const { renderSVG } = await import('uqr');
+        setAudienceQr(renderSVG(audienceUrl(code, network), { ecc: 'M', border: 2, pixelSize: 8 }));
+      } catch {
+
+      }
+      try {
+        const host = await startAudienceHost({
+          code,
+          network,
+          onState: (next) => {
+            setAudienceState(next);
+            setAudiencePeers(next.participants);
+          },
+        });
+        audienceHost.current = host;
+        setAudienceActive(true);
+        host.updatePoll(audiencePollRef.current);
+      } catch {
+        setAudienceError('Não foi possível iniciar a plateia. Verifique a conexão.');
+      }
+    },
+    [audienceCode, remoteCode],
+  );
+
+  const stopAudienceChannel = useCallback((): void => {
+    audienceHost.current?.close();
+    audienceHost.current = null;
+    setAudienceActive(false);
+    setAudiencePeers(0);
+    setAudienceQr('');
+    setAudienceState(null);
+    setAudienceCopied(false);
+  }, []);
+
+  const openAudience = useCallback((): void => {
+    setAudienceOpen(true);
+    if (!audienceHost.current) void startAudienceChannel(remoteNet);
+  }, [remoteNet, startAudienceChannel]);
+
+  const beginPollDraft = useCallback((poll: AudiencePoll | null): void => {
+    setPollDraftQuestion(poll?.question ?? '');
+    setPollDraftOptions(poll && poll.options.length >= 2 ? poll.options.slice(0, 6) : ['', '']);
+    setPollEditingId(poll?.id ?? null);
+    setPollEditing(true);
+  }, []);
+
+  const savePollDraft = useCallback((): void => {
+    const question = pollDraftQuestion.replace(/\s+/g, ' ').trim().slice(0, 300);
+    const options = pollDraftOptions
+      .map((option) => option.replace(/\s+/g, ' ').trim().slice(0, 120))
+      .filter((option) => option.length > 0)
+      .slice(0, 6);
+    if (!question || options.length < 2) return;
+    const existing = audiencePollRef.current;
+    const id = pollEditingId ?? `poll-${Date.now().toString(36)}`;
+    const open = pollEditingId && existing && existing.id === pollEditingId ? existing.open : false;
+    commitAudiencePoll({ id, question, options, open });
+    setPollEditing(false);
+    setPollEditingId(null);
+  }, [commitAudiencePoll, pollDraftOptions, pollDraftQuestion, pollEditingId]);
+
+  const removeAudienceQuestion = useCallback((id: string): void => {
+    const host = audienceHost.current;
+    const current = audienceState;
+    if (!host || !current) return;
+    host.publishState({ ...current, questions: current.questions.filter((item) => item.id !== id) });
+  }, [audienceState]);
+
+  const clearAudienceQuestions = useCallback((): void => {
+    const host = audienceHost.current;
+    const current = audienceState;
+    if (!host || !current) return;
+    host.publishState({ ...current, questions: [] });
+  }, [audienceState]);
+
+  const copyAudienceLink = useCallback((): void => {
+    const code = audienceCode || remoteCode;
+    if (!code) return;
+    const link = audienceUrl(code, remoteNet);
+    const fallback = (): void => setAudienceCopied(false);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      void navigator.clipboard.writeText(link).then(() => setAudienceCopied(true), fallback);
+    } else {
+      fallback();
+    }
+  }, [audienceCode, remoteCode, remoteNet]);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
+      if (audienceOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setAudienceOpen(false);
+        }
+        return;
+      }
+
       if (metricsOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -1498,6 +1682,7 @@ export default function PresentationDeck({
     revealOpen,
     metricsOpen,
     themeMenuOpen,
+    audienceOpen,
     flushCurrentStats,
   ]);
 
@@ -2110,6 +2295,15 @@ export default function PresentationDeck({
           </button>
           <button
             type="button"
+            className={'presentation-icon-btn' + (audiencePeers > 0 ? ' is-connected' : '')}
+            onClick={openAudience}
+            aria-label="Enquetes e perguntas da plateia"
+            title="Enquetes e Q&A da plateia"
+          >
+            {ICON_PEOPLE}
+          </button>
+          <button
+            type="button"
             className="presentation-icon-btn"
             onClick={() => setRevealOpen((open) => !open)}
             aria-label="Abrir modo técnico"
@@ -2694,104 +2888,399 @@ export default function PresentationDeck({
             >
               ×
             </button>
-            <p className="presentation-remote-kicker">Controle remoto</p>
-            <h2 className="presentation-remote-title">Use o celular como controle</h2>
-            <p className="presentation-remote-desc">
-              Aponte a câmera do celular para o QR. Não precisa instalar nada.
-            </p>
-            <div className="presentation-remote-nets" role="group" aria-label="Onde está o celular">
+            <p className="presentation-remote-kicker">Compartilhar com o celular</p>
+            <div className="presentation-remote-tabs" role="tablist" aria-label="Canal do celular">
               <button
                 type="button"
-                className={'presentation-remote-net' + (remoteNet === 'local' ? ' is-on' : '')}
-                onClick={() => switchRemoteNetwork('local')}
-                aria-pressed={remoteNet === 'local'}
+                role="tab"
+                aria-selected={audienceTab === 'remote'}
+                className={'presentation-remote-tab' + (audienceTab === 'remote' ? ' is-on' : '')}
+                onClick={() => setAudienceTab('remote')}
               >
-                <strong>Mesma rede</strong>
-                <span>Celular e PC no mesmo Wi-Fi · mais rápido</span>
+                Controle
               </button>
               <button
                 type="button"
-                className={'presentation-remote-net' + (remoteNet === 'relay' ? ' is-on' : '')}
-                onClick={() => switchRemoteNetwork('relay')}
-                aria-pressed={remoteNet === 'relay'}
+                role="tab"
+                aria-selected={audienceTab === 'audience'}
+                className={'presentation-remote-tab' + (audienceTab === 'audience' ? ' is-on' : '')}
+                onClick={() => setAudienceTab('audience')}
               >
-                <strong>Redes diferentes</strong>
-                <span>Celular no 4G ou em outro Wi-Fi · via internet</span>
+                Plateia
               </button>
             </div>
-            {remoteNet === 'relay' ? (
-              <p className="presentation-remote-net-note">
-                Passa por um relay na internet, cifrado de ponta a ponta. Pode ficar um pouco mais lento.
-              </p>
-            ) : null}
-            {remoteNet === 'relay' ? (
-              <div className="relay-block">
-                <button
-                  type="button"
-                  className="relay-toggle"
-                  onClick={() => setBrokerOpen((value) => !value)}
-                  aria-expanded={brokerOpen}
-                >
-                  <span className="relay-toggle-label">Relay MQTT</span>
-                  <code className="relay-toggle-url">{getRelayBrokerUrl()}</code>
-                  <span className="relay-chevron" data-open={brokerOpen} aria-hidden="true">
-                    ▾
-                  </span>
-                </button>
-                {brokerOpen ? (
-                  <div className="relay-panel">
-                    <label className="relay-label" htmlFor="relay-broker-input">
-                      URL do broker
-                    </label>
-                    <input
-                      id="relay-broker-input"
-                      className="relay-input"
-                      type="text"
-                      value={brokerDraft}
-                      placeholder={DEFAULT_RELAY_BROKER}
-                      spellCheck={false}
-                      autoComplete="off"
-                      onChange={(event) => {
-                        setBrokerDraft(event.target.value);
-                        setBrokerNotice(null);
-                      }}
-                    />
-                    <div className="relay-actions">
-                      <button type="button" className="relay-btn relay-btn-primary" onClick={saveRelayBroker}>
-                        Salvar
-                      </button>
-                      <button type="button" className="relay-btn" onClick={resetRelayBroker}>
-                        Restaurar padrão
-                      </button>
-                    </div>
-                    {brokerNotice ? <p className="relay-notice">{brokerNotice}</p> : null}
-                    <p className="relay-hint">
-                      O celular recebe esta configuração pelo QR. Ao salvar, a sala atual é recriada.
-                    </p>
+            {audienceTab === 'remote' ? (
+              <>
+                <h2 className="presentation-remote-title">Use o celular como controle</h2>
+                <p className="presentation-remote-desc">
+                  Aponte a câmera do celular para o QR. Não precisa instalar nada.
+                </p>
+                <div className="presentation-remote-nets" role="group" aria-label="Onde está o celular">
+                  <button
+                    type="button"
+                    className={'presentation-remote-net' + (remoteNet === 'local' ? ' is-on' : '')}
+                    onClick={() => switchRemoteNetwork('local')}
+                    aria-pressed={remoteNet === 'local'}
+                  >
+                    <strong>Mesma rede</strong>
+                    <span>Celular e PC no mesmo Wi-Fi · mais rápido</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={'presentation-remote-net' + (remoteNet === 'relay' ? ' is-on' : '')}
+                    onClick={() => switchRemoteNetwork('relay')}
+                    aria-pressed={remoteNet === 'relay'}
+                  >
+                    <strong>Redes diferentes</strong>
+                    <span>Celular no 4G ou em outro Wi-Fi · via internet</span>
+                  </button>
+                </div>
+                {remoteNet === 'relay' ? (
+                  <p className="presentation-remote-net-note">
+                    Passa por um relay na internet, cifrado de ponta a ponta. Pode ficar um pouco mais lento.
+                  </p>
+                ) : null}
+                {remoteNet === 'relay' ? (
+                  <div className="relay-block">
+                    <button
+                      type="button"
+                      className="relay-toggle"
+                      onClick={() => setBrokerOpen((value) => !value)}
+                      aria-expanded={brokerOpen}
+                    >
+                      <span className="relay-toggle-label">Relay MQTT</span>
+                      <code className="relay-toggle-url">{getRelayBrokerUrl()}</code>
+                      <span className="relay-chevron" data-open={brokerOpen} aria-hidden="true">
+                        ▾
+                      </span>
+                    </button>
+                    {brokerOpen ? (
+                      <div className="relay-panel">
+                        <label className="relay-label" htmlFor="relay-broker-input">
+                          URL do broker
+                        </label>
+                        <input
+                          id="relay-broker-input"
+                          className="relay-input"
+                          type="text"
+                          value={brokerDraft}
+                          placeholder={DEFAULT_RELAY_BROKER}
+                          spellCheck={false}
+                          autoComplete="off"
+                          onChange={(event) => {
+                            setBrokerDraft(event.target.value);
+                            setBrokerNotice(null);
+                          }}
+                        />
+                        <div className="relay-actions">
+                          <button type="button" className="relay-btn relay-btn-primary" onClick={saveRelayBroker}>
+                            Salvar
+                          </button>
+                          <button type="button" className="relay-btn" onClick={resetRelayBroker}>
+                            Restaurar padrão
+                          </button>
+                        </div>
+                        {brokerNotice ? <p className="relay-notice">{brokerNotice}</p> : null}
+                        <p className="relay-hint">
+                          O celular recebe esta configuração pelo QR. Ao salvar, a sala atual é recriada.
+                        </p>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
+                <div className="presentation-remote-qr">
+                  {remoteQr ? (
+                    <div dangerouslySetInnerHTML={{ __html: remoteQr }} />
+                  ) : (
+                    <span className="presentation-remote-spinner" aria-hidden="true" />
+                  )}
+                </div>
+                <p className="presentation-remote-code">
+                  Código <b>{remoteCode}</b>
+                </p>
+                <p
+                  className="presentation-remote-status"
+                  data-state={remoteError ? 'error' : remotePeers > 0 ? 'connected' : 'waiting'}
+                >
+                  <span className="presentation-remote-dot" aria-hidden="true" />
+                  {remoteError ?? (remotePeers > 1 ? `${remotePeers} celulares conectados` : remotePeers === 1 ? 'Celular conectado' : 'Aguardando o celular…')}
+                </p>
+                {remoteWarning ? (
+                  <p className="presentation-remote-warn">{remoteWarning}</p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                <h2 className="presentation-remote-title">Plateia: enquetes e perguntas</h2>
+                <p className="presentation-remote-desc">
+                  Um QR separado para a plateia votar e enviar perguntas, sem interferir no controle.
+                </p>
+                <div className="presentation-remote-nets" role="group" aria-label="Canal da plateia">
+                  <button
+                    type="button"
+                    className="presentation-remote-net is-on"
+                    onClick={() => {
+                      if (audienceActive) stopAudienceChannel();
+                      else void startAudienceChannel(remoteNet);
+                    }}
+                    aria-pressed={audienceActive}
+                  >
+                    <strong>{audienceActive ? 'Encerrar plateia' : 'Iniciar plateia'}</strong>
+                    <span>{audienceActive ? 'Desliga o canal da plateia' : 'Abre o canal de votos e perguntas'}</span>
+                  </button>
+                </div>
+                {audienceActive ? (
+                  <>
+                    <div className="presentation-remote-qr">
+                      {audienceQr ? (
+                        <div dangerouslySetInnerHTML={{ __html: audienceQr }} />
+                      ) : (
+                        <span className="presentation-remote-spinner" aria-hidden="true" />
+                      )}
+                    </div>
+                    <p className="presentation-remote-code">
+                      Código da plateia <b>{audienceCode || remoteCode}</b>
+                    </p>
+                    <p
+                      className="presentation-remote-status"
+                      data-state={audiencePeers > 0 ? 'connected' : 'waiting'}
+                    >
+                      <span className="presentation-remote-dot" aria-hidden="true" />
+                      {audiencePeers > 0
+                        ? `${audiencePeers} ${audiencePeers === 1 ? 'participante' : 'participantes'} na plateia`
+                        : 'Aguardando a plateia…'}
+                    </p>
+                    <div className="presentation-remote-copy">
+                      <code className="presentation-remote-link">{audienceUrl(audienceCode || remoteCode, remoteNet)}</code>
+                      <button type="button" className="relay-btn" onClick={copyAudienceLink}>
+                        {audienceCopied ? 'Copiado!' : 'Copiar link'}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p className="presentation-remote-net-note">
+                    Inicie a plateia para gerar o QR de votação e perguntas.
+                  </p>
+                )}
+                {audienceError ? <p className="presentation-remote-warn">{audienceError}</p> : null}
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {audienceOpen ? (
+        <div
+          className="pol-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Enquetes e perguntas da plateia"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setAudienceOpen(false);
+          }}
+        >
+          <div className="pol-card">
+            <header className="pol-head">
+              <div className="pol-head-titles">
+                <p className="pol-kicker">Plateia</p>
+                <h2 className="pol-title">Enquetes e Q&amp;A</h2>
+              </div>
+              <div className="pol-head-meta">
+                <span className="pol-participants" aria-label={`${audiencePeers} participantes`}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="9" cy="8" r="3" />
+                    <path d="M2 20a7 7 0 0 1 14 0" />
+                    <path d="M17 5a3 3 0 0 1 0 6" />
+                    <path d="M19 20a6 6 0 0 0-3-5" />
+                  </svg>
+                  {audiencePeers}
+                </span>
+                <button
+                  type="button"
+                  className="pol-close"
+                  onClick={() => setAudienceOpen(false)}
+                  aria-label="Fechar"
+                  title="Fechar"
+                >
+                  ×
+                </button>
+              </div>
+            </header>
+
+            {!audienceActive ? (
+              <div className="pol-inactive">
+                <p>O canal da plateia não está ativo.</p>
+                <button type="button" className="pol-primary" onClick={() => void startAudienceChannel(remoteNet)}>
+                  Iniciar plateia
+                </button>
+                <p className="pol-hint">Inicie para receber votos e perguntas. O QR fica no modal de controle, aba Plateia.</p>
               </div>
             ) : null}
-            <div className="presentation-remote-qr">
-              {remoteQr ? (
-                <div dangerouslySetInnerHTML={{ __html: remoteQr }} />
+            {audienceError ? <p className="pol-error">{audienceError}</p> : null}
+
+            <section className="pol-section">
+              <div className="pol-section-head">
+                <h3>Enquete atual</h3>
+                {audiencePoll ? (
+                  <span className="pol-badge" data-open={audiencePoll.open}>
+                    {audiencePoll.open ? 'Votação aberta' : 'Votação fechada'}
+                  </span>
+                ) : null}
+              </div>
+              {audiencePoll ? (
+                <>
+                  <p className="pol-question">{audiencePoll.question}</p>
+                  <ul className="pol-results">
+                    {audiencePoll.options.map((option, position) => {
+                      const count = audienceVotes[position] ?? 0;
+                      const percent = audienceTotalVotes > 0 ? Math.round((count / audienceTotalVotes) * 100) : 0;
+                      return (
+                        <li className="pol-result" key={`${audiencePoll.id}-${position}`}>
+                          <div className="pol-result-top">
+                            <span className="pol-result-label">{option}</span>
+                            <span className="pol-result-count">{percent}% · {count}</span>
+                          </div>
+                          <div className="pol-bar" aria-hidden="true">
+                            <span style={{ width: `${percent}%` }} />
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="pol-total">{audienceTotalVotes} {audienceTotalVotes === 1 ? 'voto' : 'votos'}</p>
+                  <div className="pol-actions">
+                    <button
+                      type="button"
+                      className="pol-primary"
+                      onClick={() => commitAudiencePoll({ ...audiencePoll, open: !audiencePoll.open })}
+                    >
+                      {audiencePoll.open ? 'Fechar votação' : 'Abrir votação'}
+                    </button>
+                    <button type="button" onClick={() => beginPollDraft(audiencePoll)}>
+                      Editar enquete
+                    </button>
+                    <button type="button" className="pol-danger" onClick={() => commitAudiencePoll(null)}>
+                      Encerrar enquete
+                    </button>
+                  </div>
+                </>
               ) : (
-                <span className="presentation-remote-spinner" aria-hidden="true" />
+                <p className="pol-empty">Nenhuma enquete ativa.</p>
               )}
-            </div>
-            <p className="presentation-remote-code">
-              Código <b>{remoteCode}</b>
-            </p>
-            <p
-              className="presentation-remote-status"
-              data-state={remoteError ? 'error' : remotePeers > 0 ? 'connected' : 'waiting'}
-            >
-              <span className="presentation-remote-dot" aria-hidden="true" />
-              {remoteError ?? (remotePeers > 1 ? `${remotePeers} celulares conectados` : remotePeers === 1 ? 'Celular conectado' : 'Aguardando o celular…')}
-            </p>
-            {remoteWarning ? (
-              <p className="presentation-remote-warn">{remoteWarning}</p>
-            ) : null}
+
+              {!pollEditing ? (
+                <button type="button" className="pol-create" onClick={() => beginPollDraft(null)}>
+                  Criar enquete
+                </button>
+              ) : (
+                <form
+                  className="pol-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    savePollDraft();
+                  }}
+                >
+                  <label className="pol-field-label" htmlFor="pol-question-input">Pergunta</label>
+                  <input
+                    id="pol-question-input"
+                    className="pol-field"
+                    type="text"
+                    value={pollDraftQuestion}
+                    maxLength={300}
+                    placeholder="Qual o tema mais importante?"
+                    onChange={(event) => setPollDraftQuestion(event.target.value)}
+                  />
+                  <div className="pol-options-head">
+                    <span className="pol-field-label">Opções (2 a 6)</span>
+                    {pollDraftOptions.length < 6 ? (
+                      <button
+                        type="button"
+                        className="pol-add-option"
+                        onClick={() => setPollDraftOptions((current) => [...current, ''])}
+                      >
+                        + Adicionar opção
+                      </button>
+                    ) : null}
+                  </div>
+                  {pollDraftOptions.map((option, position) => (
+                    <div className="pol-option-row" key={position}>
+                      <label className="pol-option-label" htmlFor={`pol-option-${position}`}>
+                        {position + 1}
+                      </label>
+                      <textarea
+                        id={`pol-option-${position}`}
+                        className="pol-field pol-field-option"
+                        rows={1}
+                        value={option}
+                        maxLength={120}
+                        placeholder={`Opção ${position + 1}`}
+                        onChange={(event) =>
+                          setPollDraftOptions((current) =>
+                            current.map((value, index) => (index === position ? event.target.value : value)),
+                          )
+                        }
+                      />                      {pollDraftOptions.length > 2 ? (
+                        <button
+                          type="button"
+                          className="pol-remove-option"
+                          onClick={() =>
+                            setPollDraftOptions((current) => current.filter((_, index) => index !== position))
+                          }
+                          aria-label={`Remover opção ${position + 1}`}
+                        >
+                          ×
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                  <div className="pol-actions">
+                    <button type="submit" className="pol-primary" disabled={!pollDraftReady}>
+                      Salvar enquete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPollEditing(false);
+                        setPollEditingId(null);
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </form>
+              )}
+            </section>
+
+            <section className="pol-section">
+              <div className="pol-section-head">
+                <h3>Perguntas recebidas ({audienceQuestions.length})</h3>
+                {audienceQuestions.length > 0 ? (
+                  <button type="button" className="pol-clear" onClick={clearAudienceQuestions}>
+                    Limpar perguntas
+                  </button>
+                ) : null}
+              </div>
+              {audienceQuestions.length === 0 ? (
+                <p className="pol-empty">Nenhuma pergunta ainda.</p>
+              ) : (
+                <ul className="pol-questions">
+                  {audienceQuestions.map((question) => (
+                    <li className="pol-question-item" key={question.id}>
+                      <span className="pol-question-text">{question.text}</span>
+                      <button
+                        type="button"
+                        className="pol-remove-question"
+                        onClick={() => removeAudienceQuestion(question.id)}
+                        aria-label="Remover pergunta"
+                        title="Remover pergunta"
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           </div>
         </div>
       ) : null}

@@ -63,7 +63,7 @@ export type RemoteStatus = 'connecting' | 'waiting' | 'connected' | 'error';
 export type RemoteNetwork = 'local' | 'relay';
 
 
-const APP_ID = 'microfrontend-docs-slides';
+export const APP_ID = 'microfrontend-docs-slides';
 
 
 export const DEFAULT_RELAY_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
@@ -123,7 +123,7 @@ export function applyRelayBrokerFromUrl(search: string): void {
   if (broker) setRelayBrokerUrl(broker);
 }
 
-const RELAY_ROOT = 'aiox-slides-v1';
+export const RELAY_ROOT = 'aiox-slides-v1';
 
 type RelayEnvelope =
   | { t: 'cmd'; d: RemoteCommand; from?: string }
@@ -138,7 +138,7 @@ type RelayEnvelope =
   | { t: 'hello'; d?: undefined; from?: string }
   | { t: 'hi'; d?: undefined; from?: string };
 
-const RELAY_MAX_CHARS = 900_000;
+export const RELAY_MAX_CHARS = 900_000;
 const RELAY_FILE_MAX_CHARS = 600_000;
 
 export const REMOTE_FILE_MAX_BYTES = 8 * 1024 * 1024;
@@ -187,10 +187,10 @@ function sanitizeStroke(payload: unknown): RemoteStroke | null {
 
 
 
-const randomId = (): string => Math.random().toString(36).slice(2, 10);
+export const randomId = (): string => Math.random().toString(36).slice(2, 10);
 
 
-async function relaySession(code: string): Promise<{ key: CryptoKey; channel: string }> {
+export async function relaySession(code: string): Promise<{ key: CryptoKey; channel: string }> {
   const digest = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${APP_ID}:${code}`)),
   );
@@ -199,7 +199,7 @@ async function relaySession(code: string): Promise<{ key: CryptoKey; channel: st
   return { key, channel };
 }
 
-async function seal(key: CryptoKey, envelope: RelayEnvelope): Promise<Uint8Array> {
+export async function seal(key: CryptoKey, envelope: RelayEnvelope | AudienceEnvelope): Promise<Uint8Array> {
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const data = new TextEncoder().encode(JSON.stringify(envelope));
   const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data));
@@ -209,7 +209,7 @@ async function seal(key: CryptoKey, envelope: RelayEnvelope): Promise<Uint8Array
   return out;
 }
 
-async function unseal(key: CryptoKey, bytes: Uint8Array): Promise<RelayEnvelope | null> {
+export async function unseal(key: CryptoKey, bytes: Uint8Array): Promise<RelayEnvelope | AudienceEnvelope | null> {
   try {
     const iv = bytes.slice(0, 12);
     const body = bytes.slice(12);
@@ -221,7 +221,7 @@ async function unseal(key: CryptoKey, bytes: Uint8Array): Promise<RelayEnvelope 
 }
 
 
-function toBase64(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -230,7 +230,7 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-function fromBase64(text: string): Uint8Array {
+export function fromBase64(text: string): Uint8Array {
   const binary = atob(text);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) out[i] = binary.charCodeAt(i);
@@ -263,6 +263,20 @@ export function remoteUrl(code: string, network: RemoteNetwork = 'local'): strin
 
 export function networkFromUrl(search: string): RemoteNetwork {
   return new URLSearchParams(search).get('net') === 'relay' ? 'relay' : 'local';
+}
+
+
+export function audienceUrl(code: string, network: RemoteNetwork = 'local'): string {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('audience', code);
+  if (network === 'relay') {
+    url.searchParams.set('net', 'relay');
+    const broker = getRelayBrokerUrl();
+    if (broker !== DEFAULT_RELAY_BROKER) url.searchParams.set('broker', broker);
+  }
+  return url.toString();
 }
 
 
@@ -762,6 +776,348 @@ async function startControllerRelay(
     leave() {
       window.clearInterval(heartbeat);
       client.end(true);
+    },
+  };
+}
+
+export type AudiencePoll = { id: string; question: string; options: string[]; open: boolean };
+
+export type AudienceState = {
+  poll: AudiencePoll | null;
+  votes: number[];
+  questions: Array<{ id: string; text: string; at: number }>;
+  participants: number;
+};
+
+export type AudienceVote = { pollId: string; choice: number; from: string };
+
+export type AudienceQuestion = { text: string; from: string };
+
+export type AudienceStatus = 'connecting' | 'waiting' | 'connected' | 'error';
+
+export type AudienceEnvelope =
+  | { t: 'astate'; d: AudienceState; from?: string }
+  | { t: 'avote'; d: AudienceVote; from?: string }
+  | { t: 'aquestion'; d: AudienceQuestion; from?: string }
+  | { t: 'ahello'; d?: undefined; from?: string }
+  | { t: 'ahi'; d?: undefined; from?: string };
+
+export const AUDIENCE_MAX_QUESTION = 500;
+
+export const AUDIENCE_MAX_QUESTIONS = 200;
+
+export function audienceRoomId(code: string): string {
+  return `slides-${code}-aud`;
+}
+
+export type AudienceHostHandle = {
+  ready: Promise<void>;
+  close: () => void;
+  publishState: (state: AudienceState) => void;
+  updatePoll: (poll: AudiencePoll | null) => void;
+};
+
+export type AudienceHandle = {
+  ready: Promise<void>;
+  vote: (pollId: string, choice: number) => void;
+  ask: (text: string) => void;
+  leave: () => void;
+};
+
+type AudienceStore = {
+  poll: AudiencePoll | null;
+  votes: Map<string, number>;
+  questions: Array<{ id: string; text: string; at: number }>;
+  seen: Map<string, number>;
+};
+
+function newAudienceStore(): AudienceStore {
+  return { poll: null, votes: new Map(), questions: [], seen: new Map() };
+}
+
+function audienceSnapshot(store: AudienceStore): AudienceState {
+  const optionCount = store.poll ? store.poll.options.length : 0;
+  const votes = new Array<number>(optionCount).fill(0);
+  if (optionCount > 0) {
+    for (const choice of store.votes.values()) {
+      if (Number.isInteger(choice) && choice >= 0 && choice < optionCount) votes[choice] += 1;
+    }
+  }
+  return {
+    poll: store.poll ? { ...store.poll, options: [...store.poll.options] } : null,
+    votes,
+    questions: store.questions.map((item) => ({ ...item })),
+    participants: store.seen.size,
+  };
+}
+
+function audienceApplyVote(store: AudienceStore, from: string, pollId: string, choice: number): boolean {
+  if (!store.poll || !store.poll.open) return false;
+  if (store.poll.id !== pollId) return false;
+  if (!Number.isInteger(choice) || choice < 0 || choice >= store.poll.options.length) return false;
+  store.votes.set(from, choice);
+  return true;
+}
+
+function audienceApplyQuestion(store: AudienceStore, from: string, text: string): boolean {
+  if (typeof text !== 'string') return false;
+  const clean = text.replace(/\s+/g, ' ').trim().slice(0, AUDIENCE_MAX_QUESTION);
+  if (!clean) return false;
+  const now = Date.now();
+  store.seen.set(from, now);
+  if (store.questions.length >= AUDIENCE_MAX_QUESTIONS) store.questions.shift();
+  store.questions.push({ id: `q-${now.toString(36)}-${randomId()}`, text: clean, at: now });
+  return true;
+}
+
+function audienceSetPoll(store: AudienceStore, poll: AudiencePoll | null): void {
+  if (!poll || !store.poll || poll.id !== store.poll.id) store.votes.clear();
+  store.poll = poll
+    ? {
+        id: poll.id,
+        question: typeof poll.question === 'string' ? poll.question.slice(0, 300) : '',
+        options: poll.options
+          .filter((option) => typeof option === 'string' && option.trim().length > 0)
+          .slice(0, 6)
+          .map((option) => option.trim().slice(0, 120)),
+        open: !!poll.open,
+      }
+    : null;
+}
+
+function audienceAdoptState(store: AudienceStore, next: AudienceState): void {
+  audienceSetPoll(store, next.poll ?? null);
+  if (Array.isArray(next.questions)) {
+    store.questions = next.questions
+      .filter((item) => item && typeof item.text === 'string')
+      .slice(-AUDIENCE_MAX_QUESTIONS)
+      .map((item, position) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `q-adopt-${position}-${randomId()}`,
+        text: item.text.trim().slice(0, AUDIENCE_MAX_QUESTION),
+        at: Number.isFinite(item.at) ? item.at : Date.now(),
+      }));
+  }
+}
+
+function audienceTouch(store: AudienceStore, from: string): void {
+  store.seen.set(from || 'anon', Date.now());
+}
+
+export async function startAudienceHost(options: {
+  code: string;
+  network: RemoteNetwork;
+  onState: (state: AudienceState) => void;
+}): Promise<AudienceHostHandle> {
+  const store = newAudienceStore();
+  const emit = (): void => options.onState(audienceSnapshot(store));
+  const handle =
+    options.network === 'relay'
+      ? await startAudienceHostRelay(options.code, store, emit)
+      : await startAudienceHostLocal(options.code, store, emit);
+  emit();
+  return handle;
+}
+
+async function startAudienceHostLocal(
+  code: string,
+  store: AudienceStore,
+  emit: () => void,
+): Promise<AudienceHostHandle> {
+  const { joinRoom } = await import('trystero');
+  const room = joinRoom({ appId: APP_ID }, audienceRoomId(code));
+  const state = room.makeAction<AudienceState>('astate');
+  const vote = room.makeAction<AudienceVote>('avote');
+  const question = room.makeAction<AudienceQuestion>('aquestion');
+  const hello = room.makeAction<{ a: number }>('ahello');
+
+  const broadcast = (): void => {
+    void state.send(audienceSnapshot(store)).catch(() => undefined);
+  };
+
+  vote.onMessage((payload, context) => {
+    if (!payload || typeof payload !== 'object') return;
+    const peerId = context?.peerId;
+    const from = typeof payload.from === 'string' && payload.from ? payload.from : peerId || 'anon';
+    audienceTouch(store, from);
+    if (!audienceApplyVote(store, from, String(payload.pollId ?? ''), Number(payload.choice))) return;
+    emit();
+    broadcast();
+  });
+
+  question.onMessage((payload, context) => {
+    if (!payload || typeof payload !== 'object') return;
+    const peerId = context?.peerId;
+    const from = typeof payload.from === 'string' && payload.from ? payload.from : peerId || 'anon';
+    if (!audienceApplyQuestion(store, from, String(payload.text ?? ''))) return;
+    emit();
+    broadcast();
+  });
+
+  hello.onMessage((_payload, context) => {
+    audienceTouch(store, context?.peerId || 'anon');
+    emit();
+    broadcast();
+  });
+
+  room.onPeerJoin((context) => {
+    audienceTouch(store, context.peerId);
+    emit();
+    broadcast();
+  });
+  room.onPeerLeave((context) => {
+    store.seen.delete(context.peerId);
+    emit();
+  });
+
+  const presence = window.setInterval(() => {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, seen] of store.seen) {
+      if (now - seen > 20000) {
+        store.seen.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) emit();
+  }, 5000);
+
+  const ready = room.ready.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  return {
+    ready,
+    close() {
+      window.clearInterval(presence);
+      void room.leave().catch(() => undefined);
+    },
+    publishState(next) {
+      audienceAdoptState(store, next);
+      emit();
+      broadcast();
+    },
+    updatePoll(poll) {
+      audienceSetPoll(store, poll);
+      emit();
+      broadcast();
+    },
+  };
+}
+
+async function startAudienceHostRelay(
+  code: string,
+  store: AudienceStore,
+  emit: () => void,
+): Promise<AudienceHostHandle> {
+  const { connect } = await import('mqtt');
+  const { key, channel } = await relaySession(code);
+  const txTopic = `${RELAY_ROOT}/${channel}/aud-desk`;
+  const rxTopic = `${RELAY_ROOT}/${channel}/aud-phone`;
+  const client = connect(getRelayBrokerUrl(), {
+    clientId: `aiox-aud-host-${randomId()}`,
+    clean: true,
+    keepalive: 30,
+    reconnectPeriod: 3000,
+    connectTimeout: 10000,
+  });
+
+  const publish = (envelope: AudienceEnvelope): void => {
+    if (!client.connected) return;
+    void seal(key, envelope)
+      .then((bytes) => {
+        const text = toBase64(bytes);
+        if (text.length > RELAY_MAX_CHARS) return;
+        client.publish(txTopic, text, { qos: 0 });
+      })
+      .catch(() => undefined);
+  };
+
+  const broadcast = (): void => publish({ t: 'astate', d: audienceSnapshot(store) });
+
+  client.on('connect', () => {
+    client.subscribe(rxTopic, { qos: 0 }, () => undefined);
+  });
+
+  client.on('message', (_topic, payload) => {
+    const text = payload.toString();
+    if (!text) return;
+    void unseal(key, fromBase64(text))
+      .then((envelope) => {
+        if (!envelope) return;
+        if (envelope.t === 'ahello') {
+          audienceTouch(store, envelope.from ?? 'anon');
+          emit();
+          broadcast();
+          return;
+        }
+        if (envelope.t === 'avote') {
+          const vote = envelope.d;
+          const from = typeof vote.from === 'string' && vote.from ? vote.from : envelope.from ?? 'anon';
+          audienceTouch(store, from);
+          if (!audienceApplyVote(store, from, String(vote.pollId ?? ''), Number(vote.choice))) return;
+          emit();
+          broadcast();
+          return;
+        }
+        if (envelope.t === 'aquestion') {
+          const question = envelope.d;
+          const from = typeof question.from === 'string' && question.from ? question.from : envelope.from ?? 'anon';
+          if (!audienceApplyQuestion(store, from, String(question.text ?? ''))) return;
+          emit();
+          broadcast();
+        }
+      })
+      .catch(() => undefined);
+  });
+
+  const presence = window.setInterval(() => {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, seen] of store.seen) {
+      if (now - seen > 12000) {
+        store.seen.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) emit();
+  }, 3000);
+
+  client.on('offline', () => {
+    if (store.seen.size > 0) {
+      store.seen.clear();
+      emit();
+    }
+  });
+  client.on('error', () => undefined);
+
+  const ready = new Promise<void>((resolve) => {
+    if (client.connected) {
+      resolve();
+      return;
+    }
+    const timer = window.setTimeout(resolve, 12000);
+    client.once('connect', () => {
+      window.clearTimeout(timer);
+      resolve();
+    });
+  });
+
+  return {
+    ready,
+    close() {
+      window.clearInterval(presence);
+      client.end(true);
+    },
+    publishState(next) {
+      audienceAdoptState(store, next);
+      emit();
+      broadcast();
+    },
+    updatePoll(poll) {
+      audienceSetPoll(store, poll);
+      emit();
+      broadcast();
     },
   };
 }
