@@ -23,6 +23,8 @@ import {
   exportPptx,
   type ExportProgress,
 } from '@/components/presentation/deck-export';
+import { downloadSlidevMarkdown } from '@/components/presentation/slidev-export';
+import { SLIDEV_HINT, importImageFiles, importMarkdownFile } from '@/components/presentation/deck-import';
 import {
   createRoomCode,
   isLocalHost,
@@ -264,6 +266,14 @@ const ICON_UPLOAD = (
   </svg>
 );
 
+const ICON_IMPORT = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M12 3v12" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M5 21h14" />
+  </svg>
+);
+
 const ICON_PLUS = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M12 5v14" />
@@ -380,8 +390,9 @@ export default function PresentationDeck({
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
-  const [importing, setImporting] = useState<{ done: number; total: number } | null>(null);
+  const [importing, setImporting] = useState<{ done: number; total: number; label?: string } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState<{ done: number; total: number; label: string } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -408,6 +419,9 @@ export default function PresentationDeck({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const deckFileInputRef = useRef<HTMLInputElement | null>(null);
+  const mdFileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageFileInputRef = useRef<HTMLInputElement | null>(null);
+  const importMenuRef = useRef<HTMLDivElement | null>(null);
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const themeMenuRef = useRef<HTMLDivElement | null>(null);
   const analyticsRef = useRef<AnalyticsMap>(analytics);
@@ -717,6 +731,23 @@ export default function PresentationDeck({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [exportOpen]);
+
+  useEffect(() => {
+    if (!importOpen) return;
+    const onPointerDown = (event: PointerEvent): void => {
+      const menu = importMenuRef.current;
+      if (menu && !menu.contains(event.target as Node)) setImportOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setImportOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [importOpen]);
 
   useEffect(() => {
     if (!themeMenuOpen) return;
@@ -1267,7 +1298,7 @@ export default function PresentationDeck({
     if (files.length === 0) return;
 
     setImportError(null);
-    setImporting({ done: 0, total: files.length });
+    setImporting({ done: 0, total: files.length, label: 'PDF' });
 
     try {
       
@@ -1276,7 +1307,7 @@ export default function PresentationDeck({
       const pages: PaperCurlItem[] = [];
       for (const file of files) {
         const itemsFromFile = await importPdfFile(file, (done, totalPages) => {
-          setImporting({ done, total: totalPages });
+          setImporting({ done, total: totalPages, label: 'PDF' });
         });
         pages.push(...itemsFromFile);
       }
@@ -1292,6 +1323,68 @@ export default function PresentationDeck({
         errorCaught instanceof Error
           ? `Não foi possível ler o PDF: ${errorCaught.message}`
           : 'Não foi possível ler o PDF.',
+      );
+    } finally {
+      setImporting(null);
+    }
+  };
+
+  const pickMarkdownFile = (): void => {
+    setImportError(null);
+    setImportOpen(false);
+    mdFileInputRef.current?.click();
+  };
+
+  const onMarkdownSelected = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+
+    setImportError(null);
+    setImporting({ done: 0, total: 1, label: 'Markdown' });
+
+    try {
+      const items = await importMarkdownFile(file, (done, total) => {
+        setImporting({ done, total, label: 'Markdown' });
+      });
+      commitDeck(items);
+      setIndex(0);
+    } catch (errorCaught: unknown) {
+      setImportError(
+        errorCaught instanceof Error
+          ? `Não foi possível importar o Markdown: ${errorCaught.message}`
+          : 'Não foi possível importar o Markdown.',
+      );
+    } finally {
+      setImporting(null);
+    }
+  };
+
+  const pickImageFiles = (): void => {
+    setImportError(null);
+    setImportOpen(false);
+    imageFileInputRef.current?.click();
+  };
+
+  const onImagesSelected = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = '';
+    if (files.length === 0) return;
+
+    setImportError(null);
+    setImporting({ done: 0, total: files.length, label: 'imagens' });
+
+    try {
+      const items = await importImageFiles(files, (done, total) => {
+        setImporting({ done, total, label: 'imagens' });
+      });
+      commitDeck(items);
+      setIndex(0);
+    } catch (errorCaught: unknown) {
+      setImportError(
+        errorCaught instanceof Error
+          ? `Não foi possível importar as imagens: ${errorCaught.message}`
+          : 'Não foi possível importar as imagens.',
       );
     } finally {
       setImporting(null);
@@ -1572,6 +1665,60 @@ export default function PresentationDeck({
             hidden
             onChange={onPdfSelected}
           />
+          <div className="imp-menu-wrap" ref={importMenuRef}>
+            <button
+              type="button"
+              className="presentation-icon-btn"
+              onClick={() => setImportOpen((open) => !open)}
+              aria-label="Importar apresentação"
+              title="Importar apresentação"
+              aria-haspopup="menu"
+              aria-expanded={importOpen}
+              disabled={importing !== null}
+            >
+              {ICON_IMPORT}
+            </button>
+            {importOpen ? (
+              <div className="imp-menu" role="menu" aria-label="Importar apresentação">
+                <p className="imp-menu-title">Importar</p>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="imp-menu-item"
+                  onClick={pickMarkdownFile}
+                >
+                  <span className="imp-menu-item-label">Markdown (.md/.mdx)</span>
+                  <span className="imp-menu-item-hint">Slides separados por --- (Slidev/Marp)</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="imp-menu-item"
+                  onClick={pickImageFiles}
+                >
+                  <span className="imp-menu-item-label">Imagens em lote</span>
+                  <span className="imp-menu-item-hint">Uma imagem por slide</span>
+                </button>
+                <div className="imp-menu-sep" role="separator" />
+                <p className="imp-menu-note">{SLIDEV_HINT}</p>
+              </div>
+            ) : null}
+          </div>
+          <input
+            ref={mdFileInputRef}
+            type="file"
+            accept=".md,.mdx,text/markdown"
+            hidden
+            onChange={onMarkdownSelected}
+          />
+          <input
+            ref={imageFileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            hidden
+            onChange={onImagesSelected}
+          />
           <div className="exp-menu-wrap" ref={exportMenuRef}>
             <button
               type="button"
@@ -1623,6 +1770,18 @@ export default function PresentationDeck({
                 >
                   <span className="exp-menu-item-label">HTML</span>
                   <span className="exp-menu-item-hint">Arquivo único offline</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="exp-menu-item"
+                  onClick={() => {
+                    setExportOpen(false);
+                    downloadSlidevMarkdown(deck);
+                  }}
+                >
+                  <span className="exp-menu-item-label">Slidev (.md)</span>
+                  <span className="exp-menu-item-hint">Markdown do Slidev</span>
                 </button>
                 <div className="exp-menu-sep" role="separator" />
                 <button
@@ -1862,7 +2021,7 @@ export default function PresentationDeck({
           <div className="presentation-import" role="status" aria-live="polite">
             <span className="presentation-spinner small" aria-hidden="true" />
             <span>
-              Importando PDF…
+              Importando{importing.label ? ` ${importing.label}` : ''}…
               {importing.total > 0 ? ` ${importing.done}/${importing.total}` : ''}
             </span>
           </div>
