@@ -2507,30 +2507,6 @@ export default function PresentationDeck({
       <a className="presentation-skip" href="#presentation-slides">
         Ir para os slides
       </a>
-      <header className="presentation-top">
-        <button
-          type="button"
-          className="studio-toggle"
-          onClick={() => setSidebarCollapsed((value) => !value)}
-          aria-label={sidebarCollapsed ? 'Expandir barra de ações' : 'Recolher barra de ações'}
-          aria-expanded={!sidebarCollapsed}
-          aria-controls="presentation-sidebar"
-          title={sidebarCollapsed ? 'Expandir barra de ações' : 'Recolher barra de ações'}
-        >
-          {ICON_PANEL}
-        </button>
-        <h1 className="presentation-brand">API Center · Arquitetura</h1>
-        {collab.active ? (
-          <span className="col-live" role="status" aria-live="polite" title="Sessão de colaboração ao vivo">
-            <span className="col-live-dot" aria-hidden="true" />
-            Ao vivo · {collab.peers.length + 1} {collab.peers.length + 1 === 1 ? 'participante' : 'participantes'}
-          </span>
-        ) : null}
-        <span className="presentation-slide-chip" aria-hidden="true">
-          {index + 1} / {total}
-        </span>
-      </header>
-
       <button
         type="button"
         className="studio-scrim"
@@ -2538,6 +2514,18 @@ export default function PresentationDeck({
         tabIndex={sidebarCollapsed ? -1 : 0}
         onClick={() => setSidebarCollapsed(true)}
       />
+
+      {sidebarCollapsed ? (
+        <button
+          type="button"
+          className="studio-fab"
+          onClick={() => setSidebarCollapsed(false)}
+          aria-label="Abrir barra de ações"
+          title="Abrir barra de ações"
+        >
+          {ICON_PANEL}
+        </button>
+      ) : null}
 
       <aside
         id="presentation-sidebar"
