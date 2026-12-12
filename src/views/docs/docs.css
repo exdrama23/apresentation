@@ -8341,7 +8341,7 @@ html[data-docs-theme="dark"] .concept-error {
     display: flex;
     align-items: center;
     height: 88px;
-    padding: 10px 20px 10px 380px;
+    padding: 10px 20px;
     background: transparent;
   }
 
