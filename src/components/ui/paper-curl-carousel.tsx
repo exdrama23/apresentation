@@ -735,6 +735,14 @@ export default function PaperCurlCarousel({
 
   
   const drag = React.useRef<Drag | null>(null)
+  const swipe = React.useRef<{
+    id: number
+    x0: number
+    y0: number
+    lastX: number
+    lastT: number
+    vel: number
+  } | null>(null)
   const canTurn = (kind: 1 | -1) => n > 1 && (loop || (kind === 1 ? E.cur < n - 1 : E.cur > 0))
   const tiltAt = (clientY: number, r: DOMRect) => (0.5 - (clientY - r.top) / r.height) * 0.9
   const sheets = (kind: 1 | -1): [number, number] =>
@@ -763,7 +771,20 @@ export default function PaperCurlCarousel({
   }
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !ready || !effect) return
+    if (e.button !== 0 || !ready) return
+    if (!effect) {
+      setStopped(true)
+      swipe.current = {
+        id: e.pointerId,
+        x0: e.clientX,
+        y0: e.clientY,
+        lastX: e.clientX,
+        lastT: e.timeStamp,
+        vel: 0,
+      }
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      return
+    }
     setStopped(true)
     const r = e.currentTarget.getBoundingClientRect()
     const kind: 1 | -1 = e.clientX - r.left > r.width / 2 ? 1 : -1
@@ -801,6 +822,15 @@ export default function PaperCurlCarousel({
   }
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!effect) {
+      const s = swipe.current
+      if (!s || e.pointerId !== s.id) return
+      const dt = Math.max(e.timeStamp - s.lastT, 1)
+      s.vel = s.vel * 0.6 + ((e.clientX - s.lastX) / dt) * 0.4
+      s.lastX = e.clientX
+      s.lastT = e.timeStamp
+      return
+    }
     const d = drag.current
     const t = E.turn
     if (!d || e.pointerId !== d.id || !t) {
@@ -836,6 +866,20 @@ export default function PaperCurlCarousel({
   }
 
   const release = (e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    if (!effect) {
+      const s = swipe.current
+      if (!s || e.pointerId !== s.id) return
+      swipe.current = null
+      if (cancelled) return
+      const dx = e.clientX - s.x0
+      const dy = e.clientY - s.y0
+      const horizontal = Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8
+      if (!horizontal) return
+      if (Math.abs(dx) > 44 || Math.abs(s.vel) > 0.35) {
+        go(dx < 0 ? active + 1 : active - 1)
+      }
+      return
+    }
     const d = drag.current
     if (!d || e.pointerId !== d.id) return
     drag.current = null
