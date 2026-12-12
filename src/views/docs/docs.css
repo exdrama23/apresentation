@@ -8342,9 +8342,7 @@ html[data-docs-theme="dark"] .concept-error {
     align-items: center;
     height: 88px;
     padding: 10px 20px 10px 380px;
-    border-top: 1px solid var(--thm-border, #1F3A4D);
-    background: rgba(14, 26, 36, 0.96);
-    backdrop-filter: blur(10px);
+    background: transparent;
   }
 
   .presentation-shell:not(.is-fullscreen) .presentation-status,
