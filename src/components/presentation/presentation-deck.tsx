@@ -57,6 +57,14 @@ import {
   type PresenterMessage,
 } from '@/components/presentation/presenter-sync';
 import { usePresentationRecorder } from '@/components/presentation/use-presentation-recorder';
+import {
+  collabRoomFromSearch,
+  collabUrl,
+  startCollab,
+  type CollabHandle,
+  type CollabPeer,
+  type CollabStatus,
+} from '@/components/presentation/deck-collab';
 import '@/components/presentation/presenter.css';
 import '@/components/presentation/audience-polls.css';
 
@@ -436,7 +444,37 @@ const ICON_PEOPLE = (
   </svg>
 );
 
+const ICON_COLLAB = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="8" cy="9" r="2.6" />
+    <circle cx="16" cy="9" r="2.6" />
+    <path d="M3 19a5 5 0 0 1 8.4-3.7" />
+    <path d="M13 15.6A5 5 0 0 1 21 19" />
+    <path d="M10.6 12.2h2.8" />
+  </svg>
+);
+
+
 const AUDIENCE_POLL_STORAGE = 'slides-audience-polls';
+
+const COLLAB_NAME_STORAGE = 'slides-collab-name';
+
+type CollabState = {
+  active: boolean;
+  room: string;
+  status: CollabStatus;
+  peers: CollabPeer[];
+};
+
+function loadCollabName(): string {
+  try {
+    const stored = localStorage.getItem(COLLAB_NAME_STORAGE);
+    if (stored && stored.trim()) return stored.trim().slice(0, 40);
+  } catch {
+
+  }
+  return 'Convidado';
+}
 
 function loadAudiencePoll(): AudiencePoll | null {
   try {
@@ -522,6 +560,17 @@ export default function PresentationDeck({
   const [pollDraftQuestion, setPollDraftQuestion] = useState('');
   const [pollDraftOptions, setPollDraftOptions] = useState<string[]>(['', '']);
   const [audienceCopied, setAudienceCopied] = useState(false);
+  const [collab, setCollab] = useState<CollabState>(() => {
+    const room = collabRoomFromSearch(window.location.search).toUpperCase();
+    return { active: room.length > 0, room, status: 'off', peers: [] };
+  });
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [collabName, setCollabName] = useState(loadCollabName);
+  const [collabJoinCode, setCollabJoinCode] = useState('');
+  const [collabQr, setCollabQr] = useState('');
+  const [collabCopied, setCollabCopied] = useState(false);
+  const [collabError, setCollabError] = useState<string | null>(null);
+
   
   const [overlayMode, setOverlayMode] = useState<'black' | 'white' | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
@@ -577,9 +626,13 @@ export default function PresentationDeck({
   const telestratorRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<RemoteStroke[]>([]);
   const remoteFileTimer = useRef<number | null>(null);
+  const collabHandleRef = useRef<CollabHandle | null>(null);
+  const remoteDeckRef = useRef<PaperCurlItem[] | null>(null);
+  const collabNameRef = useRef(collabName);
 
   deckRef.current = deck;
   audiencePollRef.current = audiencePoll;
+  collabNameRef.current = collabName;
 
   const total = deck.length;
   const currentItem = deck[index];
@@ -716,6 +769,104 @@ export default function PresentationDeck({
 
     }
   }, [theme]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLLAB_NAME_STORAGE, collabName.trim() || 'Convidado');
+    } catch {
+
+    }
+  }, [collabName]);
+
+  useEffect(() => {
+    if (!collab.active || !collab.room) return;
+    let handle: CollabHandle | null = null;
+    try {
+      handle = startCollab({
+        room: collab.room,
+        name: collabNameRef.current,
+        initialItems: deckRef.current,
+        onItems: (items) => {
+          remoteDeckRef.current = items;
+          commitDeck(items);
+          setIndex((current) => Math.min(current, Math.max(0, items.length - 1)));
+        },
+        onPeers: (peers) => {
+          setCollab((current) => (current.active ? { ...current, peers } : current));
+        },
+        onStatus: (status) => {
+          setCollab((current) => (current.active ? { ...current, status } : current));
+        },
+      });
+      collabHandleRef.current = handle;
+    } catch {
+      setCollab((current) => ({ ...current, status: 'error' }));
+    }
+    const session = handle;
+    return () => {
+      if (collabHandleRef.current === session) collabHandleRef.current = null;
+      session?.destroy();
+    };
+  }, [collab.active, collab.room, commitDeck]);
+
+  useEffect(() => {
+    if (!collab.active) return;
+    const handle = collabHandleRef.current;
+    if (!handle) return;
+    if (remoteDeckRef.current === deck) return;
+    handle.applyLocal(deck);
+  }, [deck, collab.active]);
+
+  useEffect(() => {
+    if (!collab.active || !collab.room) {
+      setCollabQr('');
+      return;
+    }
+    let alive = true;
+    void import('uqr')
+      .then(({ renderSVG }) => {
+        if (!alive) return;
+        setCollabQr(renderSVG(collabUrl(collab.room), { ecc: 'M', border: 2, pixelSize: 8 }));
+      })
+      .catch(() => {
+        if (alive) setCollabQr('');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [collab.active, collab.room]);
+
+  const startCollabSession = useCallback((room: string): void => {
+    const normalized = room.trim().toUpperCase();
+    if (!normalized) {
+      setCollabError('Informe um código de sessão.');
+      return;
+    }
+    setCollabError(null);
+    setCollabCopied(false);
+    setCollab({ active: true, room: normalized, status: 'connecting', peers: [] });
+  }, []);
+
+  const stopCollabSession = useCallback((): void => {
+    collabHandleRef.current?.destroy();
+    collabHandleRef.current = null;
+    remoteDeckRef.current = null;
+    setCollab({ active: false, room: '', status: 'off', peers: [] });
+    setCollabCopied(false);
+  }, []);
+
+  const beginCollab = useCallback((): void => {
+    startCollabSession(remoteCode || createRoomCode());
+  }, [remoteCode, startCollabSession]);
+
+  const joinCollab = useCallback((): void => {
+    startCollabSession(collabJoinCode);
+  }, [collabJoinCode, startCollabSession]);
+
+  const copyCollabLink = useCallback((): void => {
+    if (!collab.room) return;
+    void writeClipboard(collabUrl(collab.room)).then(() => setCollabCopied(true));
+  }, [collab.room]);
 
   useEffect(() => {
     analyticsRef.current = analytics;
@@ -1489,6 +1640,14 @@ export default function PresentationDeck({
         return;
       }
 
+      if (collabOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setCollabOpen(false);
+        }
+        return;
+      }
+
       if (metricsOpen) {
         if (event.key === 'Escape') {
           event.preventDefault();
@@ -1684,6 +1843,7 @@ export default function PresentationDeck({
     themeMenuOpen,
     audienceOpen,
     flushCurrentStats,
+    collabOpen,
   ]);
 
   const toggleAuto = (): void => {
@@ -2003,6 +2163,12 @@ export default function PresentationDeck({
     >
       <header className="presentation-top">
         <p className="presentation-brand">API Center · Arquitetura</p>
+        {collab.active ? (
+          <span className="col-live" role="status" aria-live="polite" title="Sessão de colaboração ao vivo">
+            <span className="col-live-dot" aria-hidden="true" />
+            Ao vivo · {collab.peers.length + 1} {collab.peers.length + 1 === 1 ? 'participante' : 'participantes'}
+          </span>
+        ) : null}
         <div className="presentation-controls">
           <div className="presentation-autoplay">
             <button
@@ -2301,6 +2467,19 @@ export default function PresentationDeck({
             title="Enquetes e Q&A da plateia"
           >
             {ICON_PEOPLE}
+          </button>
+          <button
+            type="button"
+            className={'presentation-icon-btn col-trigger' + (collab.active ? ' is-connected' : '')}
+            onClick={() => setCollabOpen(true)}
+            aria-label="Colaboração ao vivo"
+            title={
+              collab.active
+                ? `Colaboração ao vivo · ${collab.peers.length + 1} ${collab.peers.length + 1 === 1 ? 'participante' : 'participantes'}`
+                : 'Colaboração ao vivo (editar em grupo)'
+            }
+          >
+            {ICON_COLLAB}
           </button>
           <button
             type="button"
@@ -2866,6 +3045,146 @@ export default function PresentationDeck({
         >
           {remoteHint}
         </button>
+      ) : null}
+
+      {collabOpen ? (
+        <div
+          className="col-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Colaboração ao vivo"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setCollabOpen(false);
+          }}
+        >
+          <div className="col-card">
+            <header className="col-head">
+              <div>
+                <p className="col-kicker">Colaboração</p>
+                <h2 className="col-title">Editar em grupo</h2>
+              </div>
+              <button
+                type="button"
+                className="col-close"
+                onClick={() => setCollabOpen(false)}
+                aria-label="Fechar"
+                title="Fechar (Esc)"
+              >
+                ×
+              </button>
+            </header>
+
+            {!collab.active ? (
+              <>
+                <p className="col-desc">
+                  Edições de slides aparecem para todos em tempo real. Inicie uma sessão e
+                  compartilhe o código ou o link.
+                </p>
+                <label className="col-label" htmlFor="col-name-input">
+                  Seu nome
+                </label>
+                <input
+                  id="col-name-input"
+                  className="col-input"
+                  type="text"
+                  value={collabName}
+                  maxLength={40}
+                  placeholder="Convidado"
+                  onChange={(event) => setCollabName(event.target.value)}
+                />
+                <div className="col-actions">
+                  <button type="button" className="col-primary" onClick={beginCollab}>
+                    Iniciar sessão
+                  </button>
+                </div>
+                <div className="col-sep" role="separator" />
+                <label className="col-label" htmlFor="col-code-input">
+                  Entrar com código
+                </label>
+                <div className="col-join">
+                  <input
+                    id="col-code-input"
+                    className="col-input col-code-input"
+                    type="text"
+                    value={collabJoinCode}
+                    maxLength={24}
+                    placeholder="Ex.: A1B2C3"
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => {
+                      setCollabJoinCode(event.target.value);
+                      setCollabError(null);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter') {
+                        event.preventDefault();
+                        joinCollab();
+                      }
+                    }}
+                  />
+                  <button type="button" className="col-secondary" onClick={joinCollab}>
+                    Entrar
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="col-qr">
+                  {collabQr ? (
+                    <div dangerouslySetInnerHTML={{ __html: collabQr }} />
+                  ) : (
+                    <span className="col-spinner" aria-hidden="true" />
+                  )}
+                </div>
+                <p className="col-code">
+                  Código <b>{collab.room}</b>
+                </p>
+                <p className="col-status" data-state={collab.status}>
+                  <span className="col-dot" aria-hidden="true" />
+                  {collab.status === 'error'
+                    ? 'Não foi possível conectar. Tente novamente.'
+                    : collab.status === 'connected'
+                      ? collab.peers.length > 0
+                        ? `${collab.peers.length + 1} participantes`
+                        : 'Conectado · aguardando convidados'
+                      : 'Conectando…'}
+                </p>
+                <div className="col-link-row">
+                  <code className="col-link">{collabUrl(collab.room)}</code>
+                  <button type="button" className="col-secondary" onClick={copyCollabLink}>
+                    {collabCopied ? 'Copiado!' : 'Copiar link'}
+                  </button>
+                </div>
+                <div className="col-people">
+                  <p className="col-people-title">Participantes</p>
+                  <ul className="col-list">
+                    <li className="col-person">
+                      <span className="col-person-dot is-self" aria-hidden="true" />
+                      <span className="col-person-name">{collabName}</span>
+                      <span className="col-person-tag">você</span>
+                    </li>
+                    {collab.peers.map((peer) => (
+                      <li className="col-person" key={peer.id}>
+                        <span
+                          className="col-person-dot"
+                          style={{ background: peer.color }}
+                          aria-hidden="true"
+                        />
+                        <span className="col-person-name">{peer.name}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div className="col-actions">
+                  <button type="button" className="col-danger" onClick={stopCollabSession}>
+                    Encerrar sessão
+                  </button>
+                </div>
+              </>
+            )}
+            {collabError ? <p className="col-error">{collabError}</p> : null}
+          </div>
+        </div>
       ) : null}
 
       {remoteOpen ? (
