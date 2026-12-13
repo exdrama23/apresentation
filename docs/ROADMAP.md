@@ -46,49 +46,52 @@ O produto é um **app de apresentações** que atende dois públicos no mesmo bi
 
 | ID | Título | Grupo | Status | Fase |
 |----|--------|-------|--------|------|
-| R01 | Tela de apresentador em janela separada (BroadcastChannel) | A | **Em andamento / MVP** | F1 |
-| R02 | Cronômetro + contagem regressiva persistida | A | **Em andamento / MVP** | F1 |
-| R03 | Blackout (B) / tela branca (.) com dismiss | A | **Em andamento / MVP** | F1 |
-| R04 | Overlay de atalhos (?) | A | **Em andamento / MVP** | F1 |
-| R05 | Grade/overview (G/O) + pular por número | A | **Em andamento / MVP** | F1 |
-| R06 | Deep-link #slide=N + copiar link | A | **Em andamento / MVP** | F1 |
-| R07 | Barra de progresso + seção do slide | A | **Em andamento / MVP** | F1 |
-| R08 | Laser pointer local (L) | A | **Em andamento / MVP** | F1 |
-| R09 | Syntax highlight de código (Shiki) | B | Planejado | F2 |
-| R10 | Fórmulas matemáticas (KaTeX) | B | Planejado | F2 |
-| R11 | Fragments / animações por passo | B | Planejado | F2 |
-| R12 | Slides aninhados / verticais | B | Planejado | F2 |
-| R13 | Whiteboard livre (Excalidraw) | B | Planejado | F2 |
-| R14 | Gráficos de dados (ECharts) | B | Planejado | F2 |
+| R01 | Tela de apresentador em janela separada (BroadcastChannel) | A | **Concluído** | F1 |
+| R02 | Cronômetro + contagem regressiva persistida | A | **Concluído** | F1 |
+| R03 | Blackout (B) / tela branca (.) com dismiss | A | **Concluído** | F1 |
+| R04 | Overlay de atalhos (?) | A | **Concluído** | F1 |
+| R05 | Grade/overview (G/O) + pular por número | A | **Concluído** | F1 |
+| R06 | Deep-link #slide=N + copiar link | A | **Concluído** | F1 |
+| R07 | Barra de progresso + seção do slide | A | **Concluído** | F1 |
+| R08 | Laser pointer local (L) | A | **Concluído** | F1 |
+| R09 | Syntax highlight de código (Shiki) | B | **Concluído** | F2 |
+| R10 | Fórmulas matemáticas (KaTeX) | B | **Concluído** | F2 |
+| R11 | Fragments / animações por passo | B | **Concluído** | F2 |
+| R12 | Slides aninhados / verticais | B | **Concluído** | F2 |
+| R13 | Whiteboard livre (Excalidraw) | B | **Concluído** | F2 |
+| R14 | Gráficos de dados (ECharts) | B | **Concluído** | F2 |
 | R15 | Celular como mouse/trackpad | — | **EXCLUÍDO (fora de escopo)** | — |
-| R16 | Code runner / snippet demonstrativo seguro | B | Planejado | F2 |
-| R17 | Laser remoto (dedo no celular → dot no desktop) | C | Planejado | F5 |
-| R18 | Teleprompter/notas no celular (privado) | C | Planejado | F5 |
-| R19 | Miniatura do próximo slide no celular | C | Planejado | F5 |
-| R20 | Enviar texto/link do celular para o desktop | C | Planejado | F5 |
-| R21 | Enviar arquivo do celular (canal binário) | C | Planejado | F5 |
-| R22 | Múltiplos celulares (papéis por peer) | C | Planejado | F5 |
-| R23 | Enquetes/Q&A da plateia (segundo QR) | C | Planejado | F5 |
-| R24 | Telestrator (rabisco sobre o slide pelo celular) | C | Planejado | F5 |
-| R25 | Exportar deck para PDF | D | Planejado | F3 |
-| R26 | Exportar PNG por slide + PPTX | D | Planejado | F3 |
-| R27 | Exportar HTML standalone | D | Planejado | F3 |
-| R28 | Importar Markdown / Slidev / Marp | D | Planejado | F4 |
-| R29 | Importar PPTX (via PDF) e imagens em lote | D | Planejado | F4 |
-| R30 | Exportar para Slidev (.md) | D | Planejado | F4 |
-| R31 | Persistência IndexedDB (idb) + import/export .json | E | Planejado | F3 |
-| R32 | Colaboração ao vivo (Yjs + y-webrtc) | E | Planejado | F6 |
-| R33 | Nuvem opcional (Supabase/Firebase) | E | Planejado | F6 |
-| R34 | PWA offline (vite-plugin-pwa) + instalar no celular | E | Planejado | F6 |
-| R35 | Temas / templates de slide | E | Planejado | F3 |
-| R36 | Acessibilidade (axe) + alto contraste | E | Planejado | F7 |
-| R37 | Gravação com narração (getDisplayMedia + MediaRecorder) | E | Planejado | F7 |
-| R38 | Broker MQTT próprio/configurável + rate limit | E | Planejado | F5 |
-| R39 | reveal.js como motor técnico embedável (iframe + postMessage) | Extra | Planejado | F2 |
-| R40 | Analytics de tempo por slide | Extra | Planejado | F3 |
+| R16 | Code runner / snippet demonstrativo seguro | B | **Concluído** | F2 |
+| R17 | Laser remoto (dedo no celular → dot no desktop) | C | **Concluído** | F5 |
+| R18 | Teleprompter/notas no celular (privado) | C | **Concluído** | F5 |
+| R19 | Miniatura do próximo slide no celular | C | **Concluído** | F5 |
+| R20 | Enviar texto/link do celular para o desktop | C | **Concluído** | F5 |
+| R21 | Enviar arquivo do celular (canal binário) | C | **Concluído** | F5 |
+| R22 | Múltiplos celulares (papéis por peer) | C | **Concluído** | F5 |
+| R23 | Enquetes/Q&A da plateia (segundo QR) | C | **Concluído** | F5 |
+| R24 | Telestrator (rabisco sobre o slide pelo celular) | C | **Concluído** | F5 |
+| R25 | Exportar deck para PDF | D | **Concluído** | F3 |
+| R26 | Exportar PNG por slide + PPTX | D | **Concluído** | F3 |
+| R27 | Exportar HTML standalone | D | **Concluído** | F3 |
+| R28 | Importar Markdown / Slidev / Marp | D | **Concluído** | F4 |
+| R29 | Importar PPTX (via PDF) e imagens em lote | D | **Concluído** | F4 |
+| R30 | Exportar para Slidev (.md) | D | **Concluído** | F4 |
+| R31 | Persistência IndexedDB (idb) + import/export .json | E | **Concluído** | F3 |
+| R32 | Colaboração ao vivo (Yjs + y-webrtc) | E | **Concluído** | F6 |
+| R33 | Nuvem opcional (Supabase/Firebase) | E | **Não implementado (opcional)** | F6 |
+| R34 | PWA offline (vite-plugin-pwa) + instalar no celular | E | **Concluído** | F6 |
+| R35 | Temas / templates de slide | E | **Concluído** | F3 |
+| R36 | Acessibilidade (axe) + alto contraste | E | **Concluído** | F7 |
+| R37 | Gravação com narração (getDisplayMedia + MediaRecorder) | E | **Concluído** | F7 |
+| R38 | Broker MQTT próprio/configurável + rate limit | E | **Concluído** | F5 |
+| R39 | reveal.js como motor técnico embedável (iframe + postMessage) | Extra | **Concluído** | F2 |
+| R40 | Analytics de tempo por slide | Extra | **Concluído** | F3 |
 
-**Legenda de status:** *Em andamento / MVP* = já em implementação por outro agente (Fase 1).
-*Planejado* = backlog. *Excluído* = não será implementado.
+**Legenda de status:** *Concluído* = implementado, com build verde e publicado.
+*Não implementado (opcional)* = fora do escopo atual por decisão do usuário. *Excluído* = não será implementado.
+
+**Situação em 13/12/2026:** R01–R40 implementados, com exceção de R15 (excluído por decisão do usuário)
+e R33 (nuvem opcional, mantida fora do escopo).
 
 ---
 
@@ -96,7 +99,7 @@ O produto é um **app de apresentações** que atende dois públicos no mesmo bi
 
 Estimativas em **dias-dev** (1 dev sênior, incluindo testes manuais da fase).
 
-### Fase 1 — MVP de apresentação (R01–R08) · ~6 dias · **EM ANDAMENTO**
+### Fase 1 — MVP de apresentação (R01–R08) · ~6 dias · **CONCLUÍDA**
 
 - **Objetivo:** apresentar de forma confiável com atalhos, cronômetro, blackout, overview,
   deep-link, progresso, laser e janela de apresentador.
