@@ -76,6 +76,8 @@ const Whiteboard = lazy(() => import('@/components/presentation/whiteboard'));
 
 const RevealDeck = lazy(() => import('@/components/presentation/reveal-deck'));
 
+const CodeRunnerPanel = lazy(() => import('@/components/presentation/code-runner-panel'));
+
 export type PresentationDeckProps = {
   items: PaperCurlItem[];
   onClose: () => void;
@@ -378,6 +380,14 @@ const ICON_CODE = (
   </svg>
 );
 
+const ICON_RUN = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="m7 9 3 3-3 3" />
+    <path d="M13 15h4" />
+  </svg>
+);
+
 const ICON_DOWNLOAD = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -527,6 +537,7 @@ export default function PresentationDeck({
   const [canvasOpen, setCanvasOpen] = useState(false);
   const [whiteboardOpen, setWhiteboardOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
+  const [runnerOpen, setRunnerOpen] = useState(false);
   const [importing, setImporting] = useState<{ done: number; total: number; label?: string } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -1665,6 +1676,15 @@ export default function PresentationDeck({
         return;
       }
 
+      if (runnerOpen) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          setRunnerOpen(false);
+        }
+        return;
+      }
+
       if (revealOpen) return;
 
       if (whiteboardOpen) {
@@ -1742,6 +1762,11 @@ export default function PresentationDeck({
         if (event.key === 'r' || event.key === 'R') {
           event.preventDefault();
           setRevealOpen(true);
+          return;
+        }
+        if (event.key === 'e' || event.key === 'E') {
+          event.preventDefault();
+          setRunnerOpen(true);
           return;
         }
         if (event.key === '?') {
@@ -1839,6 +1864,7 @@ export default function PresentationDeck({
     openPresenter,
     whiteboardOpen,
     revealOpen,
+    runnerOpen,
     metricsOpen,
     themeMenuOpen,
     audienceOpen,
@@ -2501,6 +2527,15 @@ export default function PresentationDeck({
           </button>
           <button
             type="button"
+            className="presentation-icon-btn"
+            onClick={() => setRunnerOpen((open) => !open)}
+            aria-label="Executar código"
+            title="Executar código (E)"
+          >
+            {ICON_RUN}
+          </button>
+          <button
+            type="button"
             className={'presentation-icon-btn rec-trigger' + (recorder.recording ? ' is-recording' : '')}
             onClick={recorder.toggle}
             aria-label={recorder.recording ? 'Parar gravação' : 'Gravar apresentação'}
@@ -2971,6 +3006,10 @@ export default function PresentationDeck({
                   <kbd>R</kbd>
                 </dt>
                 <dd>Modo técnico (reveal.js)</dd>
+                <dt>
+                  <kbd>E</kbd>
+                </dt>
+                <dd>Executar código (JavaScript / HTML)</dd>
                 <dt>
                   <kbd>P</kbd>
                 </dt>
@@ -3671,6 +3710,12 @@ export default function PresentationDeck({
       {whiteboardOpen ? (
         <Suspense fallback={null}>
           <Whiteboard onClose={() => setWhiteboardOpen(false)} />
+        </Suspense>
+      ) : null}
+
+      {runnerOpen ? (
+        <Suspense fallback={null}>
+          <CodeRunnerPanel onClose={() => setRunnerOpen(false)} />
         </Suspense>
       ) : null}
 
