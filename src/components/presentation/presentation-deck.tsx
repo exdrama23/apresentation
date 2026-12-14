@@ -303,6 +303,26 @@ const ICON_CLOCK = (
   </svg>
 );
 
+const ICON_PLAY = (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M8 5.5v13l11-6.5z" />
+  </svg>
+);
+
+const ICON_PAUSE = (
+  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <rect x="7" y="5" width="3.6" height="14" rx="1.2" />
+    <rect x="13.4" y="5" width="3.6" height="14" rx="1.2" />
+  </svg>
+);
+
+const ICON_RESET = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 12a9 9 0 1 0 3-6.7" />
+    <path d="M3 4v5h5" />
+  </svg>
+);
+
 const ICON_EXPAND = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M8 3H5a2 2 0 0 0-2 2v3" />
@@ -592,6 +612,7 @@ export default function PresentationDeck({
   const [remoteFileNotice, setRemoteFileNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [nextThumb, setNextThumb] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(false);
   const [countdownMin, setCountdownMin] = useState<CountdownMinutes>(loadCountdown);
   const [theme, setTheme] = useState<ThemeId>(loadTheme);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
@@ -620,7 +641,8 @@ export default function PresentationDeck({
   const canvasHandle = useRef<SlideCanvasHandle | null>(null);
   const revealHandle = useRef<RevealDeckHandle | null>(null);
   const pendingView = useRef<RemoteView | null>(null);
-  const startedAt = useRef<number>(Date.now());
+  const timerBaseRef = useRef(0);
+  const timerStartedRef = useRef<number | null>(null);
   const presenterChannel = useRef<BroadcastChannel | null>(null);
   const presenterData = useRef<{
     items: PresenterItem[];
@@ -912,11 +934,15 @@ export default function PresentationDeck({
   
   
   useEffect(() => {
-    const tick = (): void => setElapsedMs(Date.now() - startedAt.current);
+    if (!timerRunning) return;
+    const tick = (): void => {
+      const started = timerStartedRef.current ?? Date.now();
+      setElapsedMs(timerBaseRef.current + (Date.now() - started));
+    };
     tick();
     const id = window.setInterval(tick, 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [timerRunning]);
 
   useEffect(() => {
     try {
@@ -1305,6 +1331,26 @@ export default function PresentationDeck({
       return COUNTDOWN_OPTIONS[(at + 1) % COUNTDOWN_OPTIONS.length];
     });
   }, []);
+
+  const toggleTimer = useCallback((): void => {
+    if (timerRunning) {
+      const started = timerStartedRef.current ?? Date.now();
+      timerBaseRef.current += Date.now() - started;
+      timerStartedRef.current = null;
+      setElapsedMs(timerBaseRef.current);
+      setTimerRunning(false);
+      return;
+    }
+    timerStartedRef.current = Date.now();
+    setElapsedMs(timerBaseRef.current);
+    setTimerRunning(true);
+  }, [timerRunning]);
+
+  const resetTimer = useCallback((): void => {
+    timerBaseRef.current = 0;
+    timerStartedRef.current = timerRunning ? Date.now() : null;
+    setElapsedMs(0);
+  }, [timerRunning]);
 
   
 
@@ -2202,7 +2248,7 @@ export default function PresentationDeck({
               role="switch"
               aria-checked={prefs.auto}
               aria-label="Reprodução automática"
-              title="Reprodução automática"
+              data-tip="Reprodução automática"
               className="presentation-switch"
               onClick={toggleAuto}
               disabled={total < 2}
@@ -2233,7 +2279,7 @@ export default function PresentationDeck({
               className={'presentation-icon-btn thm-trigger' + (themeMenuOpen ? ' is-open' : '')}
               onClick={() => setThemeMenuOpen((open) => !open)}
               aria-label="Tema visual"
-              title="Tema visual"
+              data-tip="Tema visual"
               aria-haspopup="menu"
               aria-expanded={themeMenuOpen}
             >
@@ -2267,7 +2313,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn presentation-add"
             onClick={openAddSlide}
             aria-label="Adicionar slide"
-            title="Adicionar slide"
+            data-tip="Adicionar slide"
           >
             {ICON_PLUS}
           </button>
@@ -2276,7 +2322,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={() => openEditSlide(index)}
             aria-label="Editar slide atual"
-            title="Editar slide atual"
+            data-tip="Editar slide atual"
           >
             {ICON_PENCIL}
           </button>
@@ -2285,7 +2331,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={() => setOrderOpen(true)}
             aria-label="Organizar slides"
-            title="Organizar slides"
+            data-tip="Organizar slides"
             disabled={total < 2}
           >
             {ICON_LAYERS}
@@ -2295,7 +2341,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={toggleDeckSet}
             aria-label={onScriptDeck ? 'Voltar aos slides padrão' : 'Ver roteiro de arquitetura'}
-            title={
+            data-tip={
               onScriptDeck
                 ? 'Voltar aos slides padrão (PDF)'
                 : items.length > 0
@@ -2311,7 +2357,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={pickPdf}
             aria-label="Importar apresentação em PDF"
-            title="Importar apresentação em PDF (substitui os slides)"
+            data-tip="Importar apresentação em PDF (substitui os slides)"
             disabled={importing !== null}
           >
             {ICON_UPLOAD}
@@ -2330,7 +2376,7 @@ export default function PresentationDeck({
               className="presentation-icon-btn"
               onClick={() => setImportOpen((open) => !open)}
               aria-label="Importar apresentação"
-              title="Importar apresentação"
+              data-tip="Importar apresentação"
               aria-haspopup="menu"
               aria-expanded={importOpen}
               disabled={importing !== null}
@@ -2384,7 +2430,7 @@ export default function PresentationDeck({
               className="presentation-icon-btn"
               onClick={() => setExportOpen((open) => !open)}
               aria-label="Exportar apresentação"
-              title="Exportar apresentação"
+              data-tip="Exportar apresentação"
               aria-haspopup="menu"
               aria-expanded={exportOpen}
               disabled={total === 0 || exporting !== null}
@@ -2463,7 +2509,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={pickDeckJson}
             aria-label="Importar deck (.json)"
-            title="Importar deck (.json) (substitui os slides)"
+            data-tip="Importar deck (.json) (substitui os slides)"
           >
             {ICON_JSON_IN}
           </button>
@@ -2480,7 +2526,7 @@ export default function PresentationDeck({
             className={'presentation-icon-btn' + (remotePeers > 0 ? ' is-connected' : '')}
             onClick={() => void openRemote()}
             aria-label={remotePeers > 1 ? `${remotePeers} celulares conectados` : remotePeers > 0 ? 'Controle pelo celular conectado' : 'Controlar pelo celular'}
-            title={remotePeers > 1 ? `${remotePeers} celulares conectados (ver QR)` : remotePeers > 0 ? 'Controle conectado (ver QR)' : 'Controlar pelo celular (QR)'}
+            data-tip={remotePeers > 1 ? `${remotePeers} celulares conectados (ver QR)` : remotePeers > 0 ? 'Controle conectado (ver QR)' : 'Controlar pelo celular (QR)'}
             disabled={total === 0}
           >
             {ICON_QR}
@@ -2490,7 +2536,7 @@ export default function PresentationDeck({
             className={'presentation-icon-btn' + (audiencePeers > 0 ? ' is-connected' : '')}
             onClick={openAudience}
             aria-label="Enquetes e perguntas da plateia"
-            title="Enquetes e Q&A da plateia"
+            data-tip="Enquetes e Q&A da plateia"
           >
             {ICON_PEOPLE}
           </button>
@@ -2499,7 +2545,7 @@ export default function PresentationDeck({
             className={'presentation-icon-btn col-trigger' + (collab.active ? ' is-connected' : '')}
             onClick={() => setCollabOpen(true)}
             aria-label="Colaboração ao vivo"
-            title={
+            data-tip={
               collab.active
                 ? `Colaboração ao vivo · ${collab.peers.length + 1} ${collab.peers.length + 1 === 1 ? 'participante' : 'participantes'}`
                 : 'Colaboração ao vivo (editar em grupo)'
@@ -2512,7 +2558,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={() => setRevealOpen((open) => !open)}
             aria-label="Abrir modo técnico"
-            title="Modo técnico (R)"
+            data-tip="Modo técnico (R)"
           >
             {ICON_CODE}
           </button>
@@ -2521,7 +2567,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={() => setWhiteboardOpen((open) => !open)}
             aria-label="Quadro branco"
-            title="Quadro branco (W)"
+            data-tip="Quadro branco (W)"
           >
             {ICON_WHITEBOARD}
           </button>
@@ -2530,7 +2576,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={() => setRunnerOpen((open) => !open)}
             aria-label="Executar código"
-            title="Executar código (E)"
+            data-tip="Executar código (E)"
           >
             {ICON_RUN}
           </button>
@@ -2539,7 +2585,7 @@ export default function PresentationDeck({
             className={'presentation-icon-btn rec-trigger' + (recorder.recording ? ' is-recording' : '')}
             onClick={recorder.toggle}
             aria-label={recorder.recording ? 'Parar gravação' : 'Gravar apresentação'}
-            title={recorder.recording ? 'Parar gravação' : 'Gravar apresentação (tela + microfone)'}
+            data-tip={recorder.recording ? 'Parar gravação' : 'Gravar apresentação (tela + microfone)'}
             aria-pressed={recorder.recording}
             disabled={total === 0}
           >
@@ -2550,7 +2596,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={openMetrics}
             aria-label="Estatísticas de tempo por slide"
-            title="Estatísticas de tempo por slide"
+            data-tip="Estatísticas de tempo por slide"
             disabled={total === 0}
           >
             {ICON_CHART}
@@ -2560,7 +2606,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={openPresenter}
             aria-label="Abrir janela do apresentador"
-            title="Janela do apresentador (P)"
+            data-tip="Janela do apresentador (P)"
             disabled={total === 0}
           >
             {ICON_MONITOR}
@@ -2570,7 +2616,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={enterFullscreen}
             aria-label="Ampliar apresentação"
-            title="Ampliar"
+            data-tip="Ampliar"
             disabled={total === 0}
           >
             {ICON_EXPAND}
@@ -2580,7 +2626,7 @@ export default function PresentationDeck({
             className="presentation-icon-btn"
             onClick={onClose}
             aria-label="Fechar apresentação"
-            title="Fechar"
+            data-tip="Fechar"
           >
             {ICON_CLOSE}
           </button>
@@ -2800,7 +2846,17 @@ export default function PresentationDeck({
           <div className="presentation-status" aria-live="off">
             <button
               type="button"
-              className={'presentation-status-timer' + (countdownOver ? ' is-over' : '')}
+              className={'presentation-timer-toggle' + (timerRunning ? ' is-running' : '')}
+              onClick={toggleTimer}
+              title={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+              aria-label={timerRunning ? 'Pausar cronômetro' : 'Iniciar cronômetro'}
+              aria-pressed={timerRunning}
+            >
+              {timerRunning ? ICON_PAUSE : ICON_PLAY}
+            </button>
+            <button
+              type="button"
+              className={'presentation-status-timer' + (countdownOver ? ' is-over' : '') + (timerRunning ? '' : ' is-paused')}
               onClick={cycleCountdown}
               title={timerTitle}
               aria-label={timerTitle}
@@ -2808,6 +2864,17 @@ export default function PresentationDeck({
               {ICON_CLOCK}
               {timerLabel}
             </button>
+            {elapsedMs > 0 ? (
+              <button
+                type="button"
+                className="presentation-timer-reset"
+                onClick={resetTimer}
+                title="Zerar cronômetro"
+                aria-label="Zerar cronômetro"
+              >
+                {ICON_RESET}
+              </button>
+            ) : null}
             <div className="presentation-progress" aria-hidden="true">
               <span className="presentation-progress-fill" style={{ width: `${progress}%` }} />
             </div>
